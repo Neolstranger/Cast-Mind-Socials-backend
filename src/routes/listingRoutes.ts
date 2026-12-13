@@ -1,0 +1,43 @@
+
+import express from "express";
+import upload from "../middleware/upload.js";
+import { createListing,getAllListings, getMyListings, updateListing,deleteListing, getSingleListing, searchListings, uploadListingImage } from "../controllers/listingController.js";
+import { protect, authorizeRoles } from "../middleware/authMiddleware.js";
+
+const router = express.Router();
+router.delete(
+    "/:id",
+    protect,
+    authorizeRoles("seller"),
+    deleteListing
+);
+router.put(
+    "/:id",
+    protect,
+    authorizeRoles("seller"),
+    updateListing
+);
+router.get(
+    "/my-listings",
+    protect,
+    authorizeRoles("seller"),
+    getMyListings
+);
+router.get("/", getAllListings);
+router.post(
+    "/",
+    protect,
+    authorizeRoles("seller"),
+    createListing
+);
+router.get("/:id", getSingleListing);
+router.get("/search", searchListings);
+router.post(
+    "/upload-image",
+    protect,
+    authorizeRoles("seller"),
+    upload.single("image"),
+    uploadListingImage
+);
+
+export default router;
