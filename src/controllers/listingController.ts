@@ -2,6 +2,7 @@ import cloudinary from "../config/cloudinary.js";
 import { Readable } from "stream";
 import type { Request, Response } from "express";
 import Listing from "../models/Listing.js";
+import type { SortOrder } from "mongoose";
 
 interface AuthRequest extends Request {
     user?: {
@@ -88,11 +89,12 @@ export const getAllListings = async (
         }
 
         // Sorting options
-        const sortOrder = req.query.sort === "price-low"
-            ? { price: 1 as const }
-            : req.query.sort === "price-high"
-                ? { price: -1 as const }
-                : { createdAt: -1 as const };
+    const sortOrder: Record<string, SortOrder> =
+    req.query.sort === "price-low"
+        ? { price: 1 }
+        : req.query.sort === "price-high"
+            ? { price: -1 }
+            : { createdAt: -1 };
 
         const listings = await Listing.find(filter)
             .populate("seller", "name")
