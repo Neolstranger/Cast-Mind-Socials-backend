@@ -27,7 +27,7 @@ router.get("/", getAllListings);
 router.post(
     "/",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller","admin"),
     createListing
 );
 router.get("/:id", getSingleListing);
@@ -35,7 +35,7 @@ router.get("/search", searchListings);
 router.post(
     "/upload-image",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller","admin"),
     upload.single("image"),
     uploadListingImage
 );
