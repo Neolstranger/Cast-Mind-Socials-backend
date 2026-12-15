@@ -126,3 +126,70 @@ export const deleteUser = async (req: Request, res: Response) => {
         await session.endSession();
     }
 };
+
+// Change a user's role
+export const updateUserRole = async (req: Request, res: Response) => {
+    try {
+        const userId = req.params.userId as string;
+        const { role } = req.body;
+
+        const adminId = (req as any).user?.userId;
+
+        // Only allow these roles
+        const allowedRoles = ["buyer", "seller", "admin"];
+
+        if (!allowedRoles.includes(role)) {
+            return res.status(400).json({
+                message: "Invalid role. Choose buyer, seller, or admin.",
+            });
+        }
+
+        if (!mongoose.Types.ObjectId.isValid(userId)) {
+            return res.status(400).json({
+                message: "Invalid user ID",
+            });
+        }
+
+        // Prevent an admin from changing their own role
+        if (userId === adminId) {
+            return res.status(400).json({
+                message: "You cannot change your own admin role",
+            });
+        }
+
+        const user = await User.findById(userId);
+
+        if (!user) {
+            return res.status(404).json({
+                message: "User not found",
+            });
+        }
+
+        // Prevent demoting the last remaining admin
+        if (user.role === "admin" && role !== "admin") {
+            const adminCount = await User.countDocuments({
+                role: "admin",
+            });
+
+            if (adminCount <= 1) {
+                return res.status(400).json({
+                    message: "You cannot demote the last admin account",
+                });
+            }
+        }
+
+        user.role = role;
+        await user.save();
+
+        return res.status(200).json({
+            message: `User role changed to ${role} successfully`,
+        });
+
+    } catch (error) {
+        console.error("UPDATE USER ROLE ERROR:", error);
+
+        return res.status(500).json({
+            message: "Unable to update user role",
+        });
+    }
+};
