@@ -40,13 +40,13 @@ export const registerUser = async (req: Request, res: Response) => {
             }
         });
     } catch (error) {
-        console.error(error);
+    console.error("REGISTRATION ERROR:", error);
 
-        return res.status(500).json({
-            message: "Registration failed",
-        });
-    }
-};
+    return res.status(500).json({
+        message: "Registration failed",
+        error: error instanceof Error ? error.message : String(error)
+    });
+}}
 export const loginUser = async (req: Request, res: Response) => {
     try {
         const { email, password } = req.body;
