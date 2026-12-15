@@ -40,13 +40,14 @@ export const registerUser = async (req: Request, res: Response) => {
             }
         });
     } catch (error) {
-    console.error("REGISTRATION ERROR:", error);
+        console.error("REGISTRATION ERROR:", error);
 
-    return res.status(500).json({
-        message: "Registration failed",
-        error: error instanceof Error ? error.message : String(error)
-    });
-}}
+        return res.status(500).json({
+            message: "Registration failed",
+            error: error instanceof Error ? error.message : String(error)
+        });
+    }
+}
 export const loginUser = async (req: Request, res: Response) => {
     try {
         const { email, password } = req.body;
@@ -58,12 +59,18 @@ export const loginUser = async (req: Request, res: Response) => {
             });
         }
 
-        // Find user
+        
         const user = await User.findOne({ email });
 
         if (!user) {
             return res.status(401).json({
                 message: "Invalid email or password",
+            });
+        }
+
+        if (user.isBlocked) {
+            return res.status(403).json({
+                message: "Your account has been blocked. Contact support.",
             });
         }
 

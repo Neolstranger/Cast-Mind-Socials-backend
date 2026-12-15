@@ -1,5 +1,7 @@
+
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import User from "../models/user.js";
 
 interface AuthRequest extends Request {
     user?: {
@@ -7,7 +9,8 @@ interface AuthRequest extends Request {
         role: string;
     };
 }
-export const protect = (
+
+export const protect = async (
     req: AuthRequest,
     res: Response,
     next: NextFunction
@@ -39,21 +42,37 @@ export const protect = (
 
         if (
             typeof decoded === "string" ||
-            typeof decoded.userId !== "string" ||
-            typeof decoded.role !== "string"
+            typeof decoded.userId !== "string"
         ) {
-            throw new Error("Invalid token payload");
+            return res.status(401).json({
+                message: "Invalid token payload",
+            });
+        }
+
+        // Check the user's current account status in MongoDB
+        const user = await User.findById(decoded.userId);
+
+        if (!user) {
+            return res.status(401).json({
+                message: "User account not found",
+            });
+        }
+
+        if (user.isBlocked) {
+            return res.status(403).json({
+                message: "Your account has been blocked. Contact support.",
+            });
         }
 
         req.user = {
-            userId: decoded.userId,
-            role: decoded.role,
+            userId: user._id.toString(),
+            role: user.role,
         };
 
         return next();
 
     } catch (error) {
-        console.error("JWT ERROR:", error);
+        console.error("AUTH ERROR:", error);
 
         return res.status(401).json({
             message: "Invalid or expired token",

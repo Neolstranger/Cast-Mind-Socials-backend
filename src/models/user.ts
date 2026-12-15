@@ -5,7 +5,7 @@ const userSchema = new Schema(
         name: {
             type: String,
             required: true,
-            
+
         },
 
         email: {
@@ -24,7 +24,12 @@ const userSchema = new Schema(
             enum: ["buyer", "seller", "admin"],
             default: "buyer",
         },
+        isBlocked: {
+            type: Boolean,
+            default: false,
+        },
     },
+
     {
         timestamps: true,
     }
