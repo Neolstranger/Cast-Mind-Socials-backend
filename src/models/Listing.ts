@@ -38,6 +38,11 @@ const listingSchema = new Schema(
             required: true,
         },
 
+        imageHash: {
+            type: String,
+            required: true,
+        },
+
         seller: {
             type: Schema.Types.ObjectId,
             ref: "User",
@@ -58,13 +63,21 @@ const listingSchema = new Schema(
             default: null,
         },
         reservationReference: {
-    type: String,
-    default: null,
-},
+            type: String,
+            default: null,
+        },
     },
     {
         timestamps: true,
     }
+);
+
+listingSchema.index({ imageHash: 1 }, { unique: true });
+
+
+listingSchema.index(
+    { seller: 1, category: 1, title: 1 },
+    { unique: true }
 );
 
 const Listing = mongoose.model("Listing", listingSchema);

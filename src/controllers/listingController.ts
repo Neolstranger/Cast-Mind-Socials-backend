@@ -3,6 +3,7 @@ import { Readable } from "stream";
 import type { Request, Response } from "express";
 import Listing from "../models/Listing.js";
 import type { SortOrder } from "mongoose";
+import crypto from "crypto";
 
 interface AuthRequest extends Request {
     user?: {
@@ -11,47 +12,75 @@ interface AuthRequest extends Request {
     };
 }
 
+
 export const createListing = async (
     req: AuthRequest,
     res: Response
 ) => {
     try {
-        // Get listing information from the request
         const {
             title,
             description,
             category,
             price,
-            image
+            image,
+            imageHash
         } = req.body;
 
-        // Check that all fields are provided
         if (
-            !title ||
-            !description ||
+            !title?.trim() ||
+            !description?.trim() ||
             !category ||
             price === undefined ||
-            !image
+            !image ||
+            !imageHash
         ) {
             return res.status(400).json({
                 message: "Please provide all listing details"
             });
         }
 
-        // Check that the user is logged in
         if (!req.user) {
             return res.status(401).json({
                 message: "Please log in first"
             });
         }
 
-        // Create the listing
-        const listing = await Listing.create({
-            title,
-            description,
+        if (Number(price) <= 0 || !Number.isFinite(Number(price))) {
+            return res.status(400).json({
+                message: "Please provide a valid price"
+            });
+        }
+
+        // Check whether this image has already been used
+        const existingImage = await Listing.findOne({ imageHash });
+
+        if (existingImage) {
+            return res.status(409).json({
+                message: "This image has already been used."
+            });
+        }
+
+        // Check whether this seller already has this listing
+        const existingListing = await Listing.findOne({
+            seller: req.user.userId,
             category,
-            price,
+            title: title.trim()
+        });
+
+        if (existingListing) {
+            return res.status(409).json({
+                message: "You already have a listing with this title in this category."
+            });
+        }
+
+        const listing = await Listing.create({
+            title: title.trim(),
+            description: description.trim(),
+            category,
+            price: Number(price),
             image,
+            imageHash,
             seller: req.user.userId
         });
 
@@ -60,7 +89,14 @@ export const createListing = async (
             listing
         });
 
-    } catch (error) {
+    } catch (error: any) {
+        // MongoDB duplicate-key protection
+        if (error.code === 11000) {
+            return res.status(409).json({
+                message: "This listing or image already exists."
+            });
+        }
+
         console.error("CREATE LISTING ERROR:", error);
 
         return res.status(500).json({
@@ -89,12 +125,12 @@ export const getAllListings = async (
         }
 
         // Sorting options
-    const sortOrder: Record<string, SortOrder> =
-    req.query.sort === "price-low"
-        ? { price: 1 }
-        : req.query.sort === "price-high"
-            ? { price: -1 }
-            : { createdAt: -1 };
+        const sortOrder: Record<string, SortOrder> =
+            req.query.sort === "price-low"
+                ? { price: 1 }
+                : req.query.sort === "price-high"
+                    ? { price: -1 }
+                    : { createdAt: -1 };
 
         const listings = await Listing.find(filter)
             .populate("seller", "name")
@@ -150,7 +186,7 @@ export const getMyListings = async (
             message: "Failed to retrieve your listings"
         });
     }
-};export const updateListing = async (
+}; export const updateListing = async (
     req: AuthRequest,
     res: Response
 ) => {
@@ -229,7 +265,7 @@ export const deleteListing = async (
             message: "Failed to delete listing"
         });
     }
-};export const getSingleListing = async (
+}; export const getSingleListing = async (
     req: Request,
     res: Response
 ) => {
@@ -255,7 +291,7 @@ export const deleteListing = async (
             message: "Invalid listing ID"
         });
     }
-};export const searchListings = async (
+}; export const searchListings = async (
     req: Request,
     res: Response
 ) => {
@@ -301,6 +337,18 @@ export const uploadListingImage = async (
                 message: "Please select an image"
             });
         }
+        const imageHash = crypto
+            .createHash("sha256")
+            .update(req.file.buffer)
+            .digest("hex");
+
+        const existingListing = await Listing.findOne({ imageHash });
+
+        if (existingListing) {
+            return res.status(409).json({
+                message: "This image has already been used for another listing."
+            });
+        }
 
         const uploadStream = cloudinary.uploader.upload_stream(
             {
@@ -318,7 +366,8 @@ export const uploadListingImage = async (
 
                 return res.status(200).json({
                     message: "Image uploaded successfully",
-                    imageUrl: result.secure_url
+                    imageUrl: result.secure_url,
+                    imageHash
                 });
             }
         );
