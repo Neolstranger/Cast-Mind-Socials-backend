@@ -84,7 +84,7 @@ export const initializePayment = async (
                     reservationReference: reference,
                 },
             },
-            { new: true }
+            { returnDocument: "after" }
         );
 
         if (!reservedListing) {
@@ -263,7 +263,7 @@ export const initializePayment = async (
                     reservationReference: null,
                 },
             },
-            { new: true }
+            { returnDocument: "after" }
         );
         if (!listing) {
             console.error("Paid order has no valid reserved listing:", order._id);
