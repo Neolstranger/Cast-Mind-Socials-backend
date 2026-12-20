@@ -4,7 +4,7 @@ import User from "../models/user.js";
 import Listing from "../models/Listing.js";
 import mongoose from "mongoose";
 
-// Get all registered users
+
 export const getAllUsers = async (req: Request, res: Response) => {
     try {
         const users = await User.find().select("-password");
@@ -19,8 +19,6 @@ export const getAllUsers = async (req: Request, res: Response) => {
         });
     }
 };
-
-// Block or unblock a user
 export const updateUserStatus = async (req: Request, res: Response) => {
     try {
         const { userId } = req.params;
