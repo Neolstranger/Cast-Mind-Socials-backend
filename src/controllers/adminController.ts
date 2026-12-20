@@ -39,7 +39,11 @@ export const updateUserStatus = async (req: Request, res: Response) => {
                 message: "User not found",
             });
         }
-
+        if (user.role === "superadmin") {
+            return res.status(403).json({
+                message: "Super Admin accounts cannot be blocked or unblocked here.",
+            });
+        }
         user.isBlocked = isBlocked;
         await user.save();
 
@@ -76,8 +80,11 @@ export const deleteUser = async (req: Request, res: Response) => {
             if (!user) {
                 throw new Error("USER_NOT_FOUND");
             }
+            if (user.role === "superadmin") {
+                throw new Error("SUPERADMIN_PROTECTED");
+            }
 
-            // Protect the last admin account
+
             if (user.role === "admin") {
                 const adminCount = await User.countDocuments({
                     role: "admin",
@@ -88,12 +95,12 @@ export const deleteUser = async (req: Request, res: Response) => {
                 }
             }
 
-            // Delete all listings belonging to this user
+
             await Listing.deleteMany({
                 seller: user._id,
             }).session(session);
 
-            // Delete the user account
+
             await User.deleteOne({
                 _id: user._id,
             }).session(session);
@@ -109,7 +116,11 @@ export const deleteUser = async (req: Request, res: Response) => {
                 message: "User not found",
             });
         }
-
+        if (error instanceof Error && error.message === "SUPERADMIN_PROTECTED") {
+            return res.status(403).json({
+                message: "Super Admin accounts cannot be deleted.",
+            });
+        }
         if (error instanceof Error && error.message === "LAST_ADMIN") {
             return res.status(400).json({
                 message: "You cannot delete the last admin account",
@@ -165,7 +176,18 @@ export const updateUserRole = async (req: Request, res: Response) => {
             });
         }
 
-        // Prevent demoting the last remaining admin
+        if (user.role === "superadmin") {
+            return res.status(403).json({
+                message: "Super Admin accounts cannot be modified here.",
+            });
+        }
+
+        if (role === "superadmin") {
+            return res.status(403).json({
+                message: "Only the Super Admin can assign this role.",
+            });
+        }
+
         if (user.role === "admin" && role !== "admin") {
             const adminCount = await User.countDocuments({
                 role: "admin",
