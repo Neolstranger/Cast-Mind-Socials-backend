@@ -49,6 +49,18 @@ const listingSchema = new Schema(
             enum: ["available", "sold"],
             default: "available",
         },
+        isReserved: {
+            type: Boolean,
+            default: false,
+        },
+        reservationExpiresAt: {
+            type: Date,
+            default: null,
+        },
+        reservationReference: {
+    type: String,
+    default: null,
+},
     },
     {
         timestamps: true,
