@@ -9,7 +9,13 @@ import {
     getSuperAdminStats,
     getAllAdmins,
     updateAdminRole,
-    removeAdmin
+    removeAdmin,
+    getAllMarketplaceUsers,
+    updateMarketplaceUserStatus,
+    updateMarketplaceUserRole,
+    deleteMarketplaceUser,
+    getAllMarketplaceListings,
+deleteMarketplaceListing
 } from "../controllers/superAdminController.js";
 
 const router = express.Router();
@@ -24,5 +30,13 @@ router.get("/stats", getSuperAdminStats);
 router.get("/admins", getAllAdmins);
 router.patch("/admins/:userId/role", updateAdminRole);
 router.delete("/admins/:userId", removeAdmin);
+// User Management
+router.get("/users", getAllMarketplaceUsers);
+router.patch("/users/:userId/status", updateMarketplaceUserStatus);
+router.patch("/users/:userId/role", updateMarketplaceUserRole);
+router.delete("/users/:userId", deleteMarketplaceUser);
+// Listing Management
+router.get("/listings", getAllMarketplaceListings);
+router.delete("/listings/:listingId", deleteMarketplaceListing);
 
 export default router;
