@@ -17,13 +17,12 @@ const app = express();
 
 app.use(cors());
 
-// Paystack webhook must receive the raw request body
+
 app.use(
     "/api/payments/webhook",
     express.raw({ type: "application/json" })
 );
 
-// Other routes can use normal JSON parsing
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

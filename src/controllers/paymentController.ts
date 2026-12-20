@@ -173,6 +173,9 @@ export const initializePayment = async (
     req: Request,
     res: Response
 ) => {
+    console.log("PAYSTACK WEBHOOK RECEIVED");
+console.log("Webhook content type:", req.headers["content-type"]);
+console.log("Webhook signature present:", !!req.headers["x-paystack-signature"]);
     try {
         const secretKey = process.env.PAYSTACK_SECRET_KEY;
 
