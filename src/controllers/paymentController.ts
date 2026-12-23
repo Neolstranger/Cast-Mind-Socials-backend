@@ -174,8 +174,8 @@ export const initializePayment = async (
     res: Response
 ) => {
     console.log("PAYSTACK WEBHOOK RECEIVED");
-console.log("Webhook content type:", req.headers["content-type"]);
-console.log("Webhook signature present:", !!req.headers["x-paystack-signature"]);
+    console.log("Webhook content type:", req.headers["content-type"]);
+    console.log("Webhook signature present:", !!req.headers["x-paystack-signature"]);
     try {
         const secretKey = process.env.PAYSTACK_SECRET_KEY;
 
@@ -297,9 +297,11 @@ export const getSellerOrders = async (
             });
         }
 
-        if (req.user.role !== "seller") {
+        const allowedRoles = ["seller", "admin", "superadmin"];
+
+        if (!allowedRoles.includes(req.user.role)) {
             return res.status(403).json({
-                message: "Only sellers can access these orders",
+                message: "You are not authorized to access these orders",
             });
         }
 
