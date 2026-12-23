@@ -285,3 +285,42 @@ console.log("Webhook signature present:", !!req.headers["x-paystack-signature"])
         return res.sendStatus(500);
     }
 };
+
+export const getSellerOrders = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        if (req.user.role !== "seller") {
+            return res.status(403).json({
+                message: "Only sellers can access these orders",
+            });
+        }
+
+        const orders = await Order.find({
+            seller: req.user.userId,
+            paymentStatus: "success",
+        })
+            .populate("listing", "title category price image")
+            .populate("buyer", "name email")
+            .sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            message: "Seller orders retrieved successfully",
+            orders,
+        });
+
+    } catch (error) {
+        console.error("GET SELLER ORDERS ERROR:", error);
+
+        return res.status(500).json({
+            message: "Unable to retrieve seller orders",
+        });
+    }
+};
