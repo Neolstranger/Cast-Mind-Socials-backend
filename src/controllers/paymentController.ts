@@ -2,10 +2,11 @@
 import type { Request, Response } from "express";
 import axios from "axios";
 import crypto from "crypto";
-
 import User from "../models/user.js";
 import Listing from "../models/Listing.js";
 import Order from "../models/Order.js";
+import { sendDeliveryEmail, sendSellerOrderEmail, } from "../utils/sendEmail.js";
+import { encrypt } from "../utils/encryption.js";
 
 interface AuthRequest extends Request {
     user?: {
@@ -169,13 +170,15 @@ export const initializePayment = async (
             message: "Unable to initialize payment",
         });
     }
-}; export const handlePaystackWebhook = async (
+};
+
+
+export const handlePaystackWebhook = async (
     req: Request,
     res: Response
 ) => {
     console.log("PAYSTACK WEBHOOK RECEIVED");
-    console.log("Webhook content type:", req.headers["content-type"]);
-    console.log("Webhook signature present:", !!req.headers["x-paystack-signature"]);
+
     try {
         const secretKey = process.env.PAYSTACK_SECRET_KEY;
 
@@ -183,6 +186,7 @@ export const initializePayment = async (
             throw new Error("Paystack secret key is missing");
         }
 
+        // 1. Verify Paystack webhook signature.
         const signature = req.headers["x-paystack-signature"];
 
         if (!signature || typeof signature !== "string") {
@@ -205,7 +209,81 @@ export const initializePayment = async (
         }
 
         const event = JSON.parse(req.body.toString());
+        // Handle Paystack refund events.
+        if (event.event.startsWith("refund.")) {
+            const refundData = event.data;
 
+            const transactionReference = refundData?.transaction_reference;
+
+            if (!transactionReference) {
+                console.error("Refund webhook has no transaction reference");
+                return res.sendStatus(400);
+            }
+
+            const refundOrder = await Order.findOne({
+                paymentReference: transactionReference,
+            });
+
+            if (!refundOrder) {
+                console.error(
+                    "No order found for refund transaction:",
+                    transactionReference
+                );
+
+                return res.sendStatus(200);
+            }
+
+            // If Paystack supplies a refund reference, verify it matches ours.
+            if (
+                refundData.refund_reference &&
+                refundOrder.refundReference &&
+                refundData.refund_reference !== refundOrder.refundReference
+            ) {
+                console.error("Refund reference mismatch");
+                return res.sendStatus(200);
+            }
+
+            switch (event.event) {
+                case "refund.pending":
+                case "refund.processing":
+                    if (refundOrder.refundStatus !== "refunded") {
+                        refundOrder.refundStatus = "processing";
+                        await refundOrder.save();
+                    }
+                    break;
+
+                case "refund.needs-attention":
+                    console.error(
+                        "Paystack refund needs additional customer bank details:",
+                        refundOrder._id
+                    );
+
+                    if (refundOrder.refundStatus !== "refunded") {
+                        refundOrder.refundStatus = "needs_attention";
+                        await refundOrder.save();
+                    }
+                    break;
+                    
+                case "refund.processed":
+                    if (refundOrder.refundStatus !== "refunded") {
+                        refundOrder.refundStatus = "refunded";
+                        refundOrder.status = "refunded";
+                        refundOrder.refundProcessedAt = new Date();
+
+                        await refundOrder.save();
+                    }
+                    break;
+
+                case "refund.failed":
+                    if (refundOrder.refundStatus !== "refunded") {
+                        refundOrder.refundStatus = "failed";
+                        await refundOrder.save();
+                    }
+                    break;
+            }
+
+            return res.sendStatus(200);
+        }
         if (event.event !== "charge.success") {
             return res.sendStatus(200);
         }
@@ -224,11 +302,7 @@ export const initializePayment = async (
             return res.sendStatus(404);
         }
 
-        if (order.paymentStatus === "success") {
-            return res.sendStatus(200);
-        }
-
-        // Verify the transaction directly with Paystack.
+        // 2. Verify payment directly with Paystack.
         const verification = await axios.get(
             `https://api.paystack.co/transaction/verify/${reference}`,
             {
@@ -249,34 +323,91 @@ export const initializePayment = async (
             return res.sendStatus(400);
         }
 
-        // Confirm that this order's listing is still reserved.
-        const listing = await Listing.findOneAndUpdate(
-            {
-                _id: order.listing,
-                isReserved: true,
-                reservationReference: reference,
-                reservationExpiresAt: { $gt: new Date() },
-                status: "available",
-            },
-            {
-                $set: {
-                    status: "sold",
-                    isReserved: false,
-                    reservationExpiresAt: null,
-                    reservationReference: null,
+        // 3. Process the sale only once.
+        if (order.paymentStatus !== "success") {
+            const listingSold = await Listing.findOneAndUpdate(
+                {
+                    _id: order.listing,
+                    isReserved: true,
+                    reservationReference: reference,
+                    reservationExpiresAt: { $gt: new Date() },
+                    status: "available",
                 },
-            },
-            { returnDocument: "after" }
-        );
-        if (!listing) {
-            console.error("Paid order has no valid reserved listing:", order._id);
-            return res.sendStatus(500);
+                {
+                    $set: {
+                        status: "sold",
+                        isReserved: false,
+                        reservationExpiresAt: null,
+                        reservationReference: null,
+                    },
+                },
+                { returnDocument: "after" }
+            );
+
+            if (!listingSold) {
+                console.error(
+                    "Paid order has no valid reserved listing:",
+                    order._id
+                );
+
+                return res.sendStatus(500);
+            }
+
+            // 4. Record payment confirmation and delivery deadline.
+            const confirmedAt = new Date();
+
+            order.paymentStatus = "success";
+            order.paymentConfirmedAt = confirmedAt;
+            order.status = "awaiting_delivery";
+
+            if (listingSold.deliveryMethod === "manual") {
+                order.deliveryDeadline = new Date(
+                    confirmedAt.getTime() + 24 * 60 * 60 * 1000
+                );
+            } else {
+                order.deliveryDeadline = null;
+            }
+
+            await order.save();
         }
 
-        order.paymentStatus = "success";
-        order.status = "awaiting_delivery";
+        // 5. Notify the seller immediately after payment confirmation.
+        await notifySellerNewOrder(order._id.toString());
 
-        await order.save();
+        // 6. Load the purchased listing and its private credentials.
+        const listing = await Listing.findById(order.listing)
+            .select("+deliveryCredentials");
+
+        if (!listing) {
+            throw new Error("Purchased listing could not be found");
+        }
+
+
+        if (listing.deliveryMethod === "automatic") {
+            if (!listing.deliveryCredentials) {
+                throw new Error(
+                    "Automatic delivery credentials are missing"
+                );
+            }
+
+            const orderWithDelivery = await Order.findById(order._id)
+                .select("+delivery");
+
+            if (!orderWithDelivery) {
+                throw new Error("Order could not be found");
+            }
+
+            if (!orderWithDelivery.delivery) {
+                orderWithDelivery.delivery = listing.deliveryCredentials;
+                orderWithDelivery.status = "delivered";
+                orderWithDelivery.deliverySubmittedAt = new Date();
+
+                await orderWithDelivery.save();
+            }
+
+
+            await notifyBuyerDelivery(order._id.toString());
+        }
 
         return res.sendStatus(200);
 
@@ -285,7 +416,6 @@ export const initializePayment = async (
         return res.sendStatus(500);
     }
 };
-
 export const getSellerOrders = async (
     req: AuthRequest,
     res: Response
@@ -323,6 +453,592 @@ export const getSellerOrders = async (
 
         return res.status(500).json({
             message: "Unable to retrieve seller orders",
+        });
+    }
+};
+export const notifyBuyerDelivery = async (orderId: string) => {
+    const order = await Order.findById(orderId)
+        .select("+delivery")
+        .populate("buyer", "name email")
+        .populate("listing", "title");
+    if (!order) {
+        throw new Error("Order not found");
+    }
+
+    if (order.paymentStatus !== "success" || !order.delivery) {
+        throw new Error("Order is not ready for delivery");
+    }
+
+    if (order.deliveryEmailStatus === "sent") {
+        return;
+    }
+
+    // Atomically claim the email notification.
+    const claimedOrder = await Order.findOneAndUpdate(
+        {
+            _id: orderId,
+            deliveryEmailStatus: { $in: ["pending", "failed"] },
+        },
+        {
+            $set: { deliveryEmailStatus: "sending" },
+        },
+        { new: true }
+    )
+        .populate("buyer", "name email")
+        .populate("listing", "title");
+
+    if (!claimedOrder) {
+        return;
+    }
+
+    try {
+        const buyer = claimedOrder.buyer as any;
+        const listing = claimedOrder.listing as any;
+
+        await sendDeliveryEmail({
+            buyerEmail: buyer.email,
+            buyerName: buyer.name,
+            orderId: claimedOrder._id.toString(),
+            listingTitle: listing.title,
+        });
+
+        await Order.findByIdAndUpdate(orderId, {
+            $set: {
+                deliveryEmailStatus: "sent",
+                deliveryEmailSentAt: new Date(),
+            },
+        });
+    } catch (error) {
+        await Order.findByIdAndUpdate(orderId, {
+            $set: { deliveryEmailStatus: "failed" },
+        });
+
+        throw error;
+    }
+};
+
+export const submitManualDelivery = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        const { orderId } = req.params;
+        const {
+            username,
+            password,
+            recoveryContact,
+            instructions,
+        } = req.body;
+
+        if (!username?.trim() || !password?.trim()) {
+            return res.status(400).json({
+                message: "Username and password are required",
+            });
+        }
+
+        const order = await Order.findById(orderId)
+            .select("+delivery");
+
+        if (!order) {
+            return res.status(404).json({
+                message: "Order not found",
+            });
+        }
+
+        if (order.seller.toString() !== req.user.userId) {
+            return res.status(403).json({
+                message: "You are not authorized to deliver this order",
+            });
+        }
+
+        if (order.paymentStatus !== "success") {
+            return res.status(400).json({
+                message: "This order has not been paid for",
+            });
+        }
+
+        const listing = await Listing.findById(order.listing);
+
+        if (!listing || listing.deliveryMethod !== "manual") {
+            return res.status(400).json({
+                message: "This order does not use manual delivery",
+            });
+        }
+
+        // Save credentials only if they have not already been submitted.
+        if (!order.delivery) {
+            order.delivery = {
+                username: encrypt(username.trim()),
+                password: encrypt(password.trim()),
+                recoveryContact: recoveryContact?.trim()
+                    ? encrypt(recoveryContact.trim())
+                    : null,
+                instructions: instructions?.trim()
+                    ? encrypt(instructions.trim())
+                    : null,
+            };
+
+            order.status = "delivered";
+            order.deliverySubmittedAt = new Date();
+
+            await order.save();
+        }
+
+        // Notify the buyer. If email fails, the seller can retry.
+        await notifyBuyerDelivery(order._id.toString());
+
+        return res.status(200).json({
+            message: "Delivery submitted and buyer notified successfully",
+        });
+
+    } catch (error) {
+        console.error("MANUAL DELIVERY ERROR:", error);
+
+        return res.status(500).json({
+            message: "Delivery was saved, but the buyer notification may have failed. Please retry.",
+        });
+    }
+};
+
+export const notifySellerNewOrder = async (orderId: string) => {
+    const order = await Order.findById(orderId)
+        .populate("seller", "name email")
+        .populate("listing", "title");
+
+    if (!order) {
+        throw new Error("Order not found");
+    }
+
+    if (order.paymentStatus !== "success") {
+        throw new Error("Order payment is not confirmed");
+    }
+
+    if (order.sellerEmailStatus === "sent") {
+        return;
+    }
+
+    const claimedOrder = await Order.findOneAndUpdate(
+        {
+            _id: orderId,
+            sellerEmailStatus: { $in: ["pending", "failed"] },
+        },
+        {
+            $set: {
+                sellerEmailStatus: "sending",
+            },
+        },
+        { new: true }
+    )
+        .populate("seller", "name email")
+        .populate("listing", "title");
+
+    if (!claimedOrder) {
+        return;
+    }
+
+    try {
+        const seller = claimedOrder.seller as any;
+        const listing = claimedOrder.listing as any;
+
+        await sendSellerOrderEmail({
+            sellerEmail: seller.email,
+            sellerName: seller.name,
+            orderId: claimedOrder._id.toString(),
+            listingTitle: listing.title,
+            amount: claimedOrder.amount,
+            deliveryMethod: claimedOrder.deliveryDeadline
+                ? "manual"
+                : "automatic",
+            deliveryDeadline: claimedOrder.deliveryDeadline ?? null,
+        });
+
+        await Order.findByIdAndUpdate(orderId, {
+            $set: {
+                sellerEmailStatus: "sent",
+                sellerEmailSentAt: new Date(),
+            },
+        });
+    } catch (error) {
+        await Order.findByIdAndUpdate(orderId, {
+            $set: {
+                sellerEmailStatus: "failed",
+            },
+        });
+
+        throw error;
+    }
+};
+
+export const requestDeliveryRefund = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        const { orderId } = req.params;
+
+        const order = await Order.findById(orderId);
+
+        if (!order) {
+            return res.status(404).json({
+                message: "Order not found",
+            });
+        }
+
+        if (order.buyer.toString() !== req.user?.userId) {
+            return res.status(403).json({
+                message: "You are not authorized to request this refund",
+            });
+        }
+
+        if (order.paymentStatus !== "success") {
+            return res.status(400).json({
+                message: "This order has not been successfully paid for",
+            });
+        }
+
+        if (order.refundStatus !== "none") {
+            return res.status(400).json({
+                message: "A refund request already exists for this order",
+            });
+        }
+
+        if (order.status === "delivered" || order.deliverySubmittedAt) {
+            return res.status(400).json({
+                message: "This order has already been delivered",
+            });
+        }
+
+        if (!order.deliveryDeadline) {
+            return res.status(400).json({
+                message: "This order is not eligible for a delivery refund",
+            });
+        }
+
+        if (new Date() <= order.deliveryDeadline) {
+            return res.status(400).json({
+                message: "The seller's delivery deadline has not passed",
+            });
+        }
+
+        order.refundStatus = "requested";
+        order.status = "disputed";
+        order.refundReason = "Seller failed to deliver within 24 hours";
+        order.refundRequestedAt = new Date();
+
+        await order.save();
+
+        return res.status(200).json({
+            message: "Refund request submitted successfully. An admin will review it.",
+            order,
+        });
+
+    } catch (error) {
+        console.error("Refund request error:", error);
+
+        return res.status(500).json({
+            message: "Failed to submit refund request",
+        });
+    }
+};
+export const getRefundRequests = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        if (!["admin", "superadmin"].includes(req.user.role)) {
+            return res.status(403).json({
+                message: "Only admins can view refund requests",
+            });
+        }
+
+        const orders = await Order.find({ refundStatus: "requested" })
+            .populate("buyer", "name email")
+            .populate("seller", "name email")
+            .populate("listing", "title category price image")
+            .sort({ refundRequestedAt: -1 });
+
+        return res.status(200).json({
+            message: "Refund requests retrieved successfully",
+            orders,
+        });
+
+    } catch (error) {
+        console.error("GET REFUND REQUESTS ERROR:", error);
+
+        return res.status(500).json({
+            message: "Unable to retrieve refund requests",
+        });
+    }
+};
+export const approveRefund = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        if (!["admin", "superadmin"].includes(req.user.role)) {
+            return res.status(403).json({
+                message: "Only admins can approve refunds",
+            });
+        }
+
+        const { orderId } = req.params;
+        const secretKey = process.env.PAYSTACK_SECRET_KEY;
+
+        if (!secretKey) {
+            throw new Error("PAYSTACK_SECRET_KEY is not configured");
+        }
+
+        // Find the refund request.
+        const existingOrder = await Order.findById(orderId);
+
+        if (!existingOrder) {
+            return res.status(404).json({
+                message: "Order not found",
+            });
+        }
+
+        if (
+            existingOrder.paymentStatus !== "success" ||
+            !existingOrder.paymentReference
+        ) {
+            return res.status(400).json({
+                message: "This order is not eligible for a refund",
+            });
+        }
+
+        // Only claim a new request once.
+        let order = existingOrder;
+
+        if (existingOrder.refundStatus === "requested") {
+            const claimedOrder = await Order.findOneAndUpdate(
+                {
+                    _id: orderId,
+                    refundStatus: "requested",
+                    paymentStatus: "success",
+                    refundReference: null,
+                },
+                {
+                    $set: {
+                        refundStatus: "processing",
+                        refundReference: `CMSREF-${crypto.randomUUID()}`,
+                    },
+                },
+                { new: true }
+            );
+
+            if (!claimedOrder) {
+                return res.status(409).json({
+                    message: "Another admin is already processing this refund",
+                });
+            }
+
+            order = claimedOrder;
+        } else if (
+            existingOrder.refundStatus !== "processing" ||
+            !existingOrder.refundReference
+        ) {
+            return res.status(409).json({
+                message: "This refund cannot be processed in its current state",
+            });
+        }
+
+        const refundReference = order.refundReference!;
+
+        // Check whether Paystack already has this refund.
+        const checkExistingRefund = async () => {
+            const result = await axios.get(
+                "https://api.paystack.co/refund",
+                {
+                    params: {
+                        reference: refundReference,
+                    },
+                    headers: {
+                        Authorization: `Bearer ${secretKey}`,
+                    },
+                }
+            );
+
+            return result.data.data;
+        };
+
+        let refunds: any[] = [];
+
+        try {
+            refunds = await checkExistingRefund();
+        } catch (error: any) {
+            console.error(
+                "PAYSTACK REFUND LOOKUP ERROR:",
+                error.response?.data || error.message
+            );
+
+            return res.status(503).json({
+                message: "Unable to verify whether this refund already exists. No new refund was submitted. Please try again later.",
+                refundReference,
+            });
+        }
+
+        // If the refund already exists, do not create another one.
+        if (Array.isArray(refunds) && refunds.length > 0) {
+            return res.status(200).json({
+                message: "Existing Paystack refund found. Awaiting webhook confirmation.",
+                refundReference,
+                refund: refunds[0],
+            });
+        }
+
+        // Submit the refund using the same reference.
+        try {
+            const response = await axios.post(
+                "https://api.paystack.co/refund",
+                {
+                    transaction: order.paymentReference,
+                    reference: refundReference,
+                    customer_note: "Refund for undelivered order",
+                    merchant_note: `Castmind Socials order ${order._id}`,
+                },
+                {
+                    headers: {
+                        Authorization: `Bearer ${secretKey}`,
+                        "Content-Type": "application/json",
+                    },
+                }
+            );
+
+            if (!response.data.status) {
+                throw new Error("Paystack rejected the refund request");
+            }
+
+            return res.status(200).json({
+                message: "Refund submitted to Paystack. Awaiting processing.",
+                refundReference,
+                refund: response.data.data,
+            });
+
+        } catch (error: any) {
+            console.error(
+                "PAYSTACK REFUND SUBMISSION ERROR:",
+                error.response?.data || error.message
+            );
+
+
+            return res.status(202).json({
+                message: "Refund submission could not be confirmed. The order remains processing. Check Paystack before taking further action.",
+                refundReference,
+            });
+        }
+
+    } catch (error: any) {
+        console.error(
+            "APPROVE REFUND ERROR:",
+            error.response?.data || error.message
+        );
+
+        return res.status(500).json({
+            message: "Unable to process refund approval",
+        });
+    }
+}; export const reconcileRefund = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        if (!["admin", "superadmin"].includes(req.user.role)) {
+            return res.status(403).json({
+                message: "Only admins can check refund status",
+            });
+        }
+
+        const { orderId } = req.params;
+
+        const order = await Order.findById(orderId);
+
+        if (!order || !order.refundReference) {
+            return res.status(404).json({
+                message: "Refund record not found",
+            });
+        }
+
+        const secretKey = process.env.PAYSTACK_SECRET_KEY;
+
+        if (!secretKey) {
+            throw new Error("Paystack secret key is missing");
+        }
+
+        const response = await axios.get(
+            "https://api.paystack.co/refund",
+            {
+                params: {
+                    reference: order.refundReference,
+                },
+                headers: {
+                    Authorization: `Bearer ${secretKey}`,
+                },
+            }
+        );
+
+        const refund = response.data.data?.[0];
+
+        if (!refund) {
+            return res.status(404).json({
+                message: "No matching refund found on Paystack",
+            });
+        }
+
+        if (refund.status === "processed") {
+            order.refundStatus = "refunded";
+            order.status = "refunded";
+            order.refundProcessedAt = new Date();
+
+        } else if (refund.status === "failed") {
+            order.refundStatus = "failed";
+
+        } else if (refund.status === "needs-attention") {
+            order.refundStatus = "needs_attention";
+
+        } else {
+            order.refundStatus = "processing";
+        }
+
+        await order.save();
+
+        return res.status(200).json({
+            message: "Refund status synchronized successfully",
+            refundStatus: order.refundStatus,
+            paystackStatus: refund.status,
+        });
+
+    } catch (error: any) {
+        console.error(
+            "REFUND RECONCILIATION ERROR:",
+            error.response?.data || error.message
+        );
+
+        return res.status(500).json({
+            message: "Unable to synchronize refund status",
         });
     }
 };

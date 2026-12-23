@@ -1,9 +1,11 @@
+
 import cloudinary from "../config/cloudinary.js";
 import { Readable } from "stream";
 import type { Request, Response } from "express";
 import Listing from "../models/Listing.js";
 import type { SortOrder } from "mongoose";
 import crypto from "crypto";
+import { encrypt } from "../utils/encryption.js";
 
 interface AuthRequest extends Request {
     user?: {
@@ -12,7 +14,7 @@ interface AuthRequest extends Request {
     };
 }
 
-
+// CREATE LISTING
 export const createListing = async (
     req: AuthRequest,
     res: Response
@@ -24,9 +26,12 @@ export const createListing = async (
             category,
             price,
             image,
-            imageHash
+            imageHash,
+            deliveryMethod = "manual",
+            deliveryCredentials,
         } = req.body;
 
+        // Validate required listing details
         if (
             !title?.trim() ||
             !description?.trim() ||
@@ -36,44 +41,82 @@ export const createListing = async (
             !imageHash
         ) {
             return res.status(400).json({
-                message: "Please provide all listing details"
+                message: "Please provide all listing details",
             });
         }
 
+        // Check authentication
         if (!req.user) {
             return res.status(401).json({
-                message: "Please log in first"
+                message: "Please log in first",
             });
         }
 
+        // Validate price
         if (Number(price) <= 0 || !Number.isFinite(Number(price))) {
             return res.status(400).json({
-                message: "Please provide a valid price"
+                message: "Please provide a valid price",
             });
         }
 
-        // Check whether this image has already been used
+        // Validate delivery method
+        if (!["automatic", "manual"].includes(deliveryMethod)) {
+            return res.status(400).json({
+                message: "Invalid delivery method",
+            });
+        }
+
+        // Automatic delivery requires username and password
+        if (
+            deliveryMethod === "automatic" &&
+            (
+                !deliveryCredentials?.username?.trim() ||
+                !deliveryCredentials?.password?.trim()
+            )
+        ) {
+            return res.status(400).json({
+                message: "Username and password are required for automatic delivery",
+            });
+        }
+
+        // Check for duplicate image
         const existingImage = await Listing.findOne({ imageHash });
 
         if (existingImage) {
             return res.status(409).json({
-                message: "This image has already been used."
+                message: "This image has already been used.",
             });
         }
 
-        // Check whether this seller already has this listing
+        // Check for duplicate listing
         const existingListing = await Listing.findOne({
             seller: req.user.userId,
             category,
-            title: title.trim()
+            title: title.trim(),
         });
 
         if (existingListing) {
             return res.status(409).json({
-                message: "You already have a listing with this title in this category."
+                message: "You already have a listing with this title in this category.",
             });
         }
 
+        // Encrypt automatic delivery credentials
+        const encryptedCredentials =
+            deliveryMethod === "automatic"
+                ? {
+                    username: encrypt(deliveryCredentials.username.trim()),
+                    password: encrypt(deliveryCredentials.password.trim()),
+                    recoveryContact: deliveryCredentials.recoveryContact?.trim()
+                        ? encrypt(deliveryCredentials.recoveryContact.trim())
+                        : null,
+                    instructions: deliveryCredentials.instructions?.trim()
+                        ? encrypt(deliveryCredentials.instructions.trim())
+                        : null,
+                }
+                : null;
+
+        // Create listing
         const listing = await Listing.create({
             title: title.trim(),
             description: description.trim(),
@@ -81,31 +124,33 @@ export const createListing = async (
             price: Number(price),
             image,
             imageHash,
-            seller: req.user.userId
+            seller: req.user.userId,
+            deliveryMethod,
+            deliveryCredentials: encryptedCredentials,
         });
 
         return res.status(201).json({
             message: "Listing created successfully",
-            listing
+            listing,
         });
 
     } catch (error: any) {
-        // MongoDB duplicate-key protection
         if (error.code === 11000) {
             return res.status(409).json({
-                message: "This listing or image already exists."
+                message: "This listing or image already exists.",
             });
         }
 
         console.error("CREATE LISTING ERROR:", error);
 
         return res.status(500).json({
-            message: "Failed to create listing"
+            message: "Failed to create listing",
         });
     }
 };
 
 
+// GET ALL LISTINGS
 export const getAllListings = async (
     req: Request,
     res: Response
@@ -117,7 +162,7 @@ export const getAllListings = async (
         const skip = (page - 1) * limit;
 
         const filter: any = {
-            status: "available"
+            status: "available",
         };
 
         if (req.query.category) {
@@ -146,18 +191,20 @@ export const getAllListings = async (
             page,
             limit,
             totalPages: Math.ceil(total / limit),
-            listings
+            listings,
         });
 
     } catch (error) {
         console.error("GET LISTINGS ERROR:", error);
 
         return res.status(500).json({
-            message: "Failed to retrieve listings"
+            message: "Failed to retrieve listings",
         });
     }
 };
 
+
+// GET MY LISTINGS
 export const getMyListings = async (
     req: AuthRequest,
     res: Response
@@ -165,73 +212,97 @@ export const getMyListings = async (
     try {
         if (!req.user) {
             return res.status(401).json({
-                message: "Please log in first"
+                message: "Please log in first",
             });
         }
 
         const listings = await Listing.find({
-            seller: req.user.userId
+            seller: req.user.userId,
         }).sort({ createdAt: -1 });
 
         return res.status(200).json({
             message: "Your listings retrieved successfully",
             total: listings.length,
-            listings
+            listings,
         });
 
     } catch (error) {
         console.error("GET MY LISTINGS ERROR:", error);
 
         return res.status(500).json({
-            message: "Failed to retrieve your listings"
+            message: "Failed to retrieve your listings",
         });
     }
-}; export const updateListing = async (
+};
+
+
+// UPDATE LISTING
+export const updateListing = async (
     req: AuthRequest,
     res: Response
 ) => {
     try {
         if (!req.user) {
             return res.status(401).json({
-                message: "Please log in first"
+                message: "Please log in first",
             });
         }
 
         const listing = await Listing.findOne({
             _id: req.params.id,
-            seller: req.user.userId
+            seller: req.user.userId,
         });
 
         if (!listing) {
             return res.status(404).json({
-                message: "Listing not found or you do not own it"
+                message: "Listing not found or you do not own it",
             });
         }
 
-        const { title, description, category, price, image } = req.body;
+        const {
+            title,
+            description,
+            category,
+            price,
+            image,
+            imageHash,
+        } = req.body;
 
-        // Only allow these fields to be updated
         if (title !== undefined) listing.title = title;
         if (description !== undefined) listing.description = description;
         if (category !== undefined) listing.category = category;
-        if (price !== undefined) listing.price = price;
+
+        if (price !== undefined) {
+            if (!Number.isFinite(Number(price)) || Number(price) <= 0) {
+                return res.status(400).json({
+                    message: "Please provide a valid price",
+                });
+            }
+
+            listing.price = Number(price);
+        }
+
         if (image !== undefined) listing.image = image;
+        if (imageHash !== undefined) listing.imageHash = imageHash;
 
         const updatedListing = await listing.save();
 
         return res.status(200).json({
             message: "Listing updated successfully",
-            listing: updatedListing
+            listing: updatedListing,
         });
 
     } catch (error) {
         console.error("UPDATE LISTING ERROR:", error);
 
         return res.status(500).json({
-            message: "Failed to update listing"
+            message: "Failed to update listing",
         });
     }
 };
+
+
+// DELETE LISTING
 export const deleteListing = async (
     req: AuthRequest,
     res: Response
@@ -239,33 +310,37 @@ export const deleteListing = async (
     try {
         if (!req.user) {
             return res.status(401).json({
-                message: "Please log in first"
+                message: "Please log in first",
             });
         }
 
         const listing = await Listing.findOneAndDelete({
             _id: req.params.id,
-            seller: req.user.userId
+            seller: req.user.userId,
         });
 
         if (!listing) {
             return res.status(404).json({
-                message: "Listing not found or you do not own it"
+                message: "Listing not found or you do not own it",
             });
         }
 
         return res.status(200).json({
-            message: "Listing deleted successfully"
+            message: "Listing deleted successfully",
         });
 
     } catch (error) {
         console.error("DELETE LISTING ERROR:", error);
 
         return res.status(500).json({
-            message: "Failed to delete listing"
+            message: "Failed to delete listing",
         });
     }
-}; export const getSingleListing = async (
+};
+
+
+// GET SINGLE LISTING
+export const getSingleListing = async (
     req: Request,
     res: Response
 ) => {
@@ -275,23 +350,27 @@ export const deleteListing = async (
 
         if (!listing) {
             return res.status(404).json({
-                message: "Listing not found"
+                message: "Listing not found",
             });
         }
 
         return res.status(200).json({
             message: "Listing retrieved successfully",
-            listing
+            listing,
         });
 
     } catch (error) {
         console.error("GET SINGLE LISTING ERROR:", error);
 
         return res.status(400).json({
-            message: "Invalid listing ID"
+            message: "Invalid listing ID",
         });
     }
-}; export const searchListings = async (
+};
+
+
+// SEARCH LISTINGS
+export const searchListings = async (
     req: Request,
     res: Response
 ) => {
@@ -300,7 +379,7 @@ export const deleteListing = async (
 
         if (!search || !search.trim()) {
             return res.status(400).json({
-                message: "Please enter a search term"
+                message: "Please enter a search term",
             });
         }
 
@@ -308,25 +387,27 @@ export const deleteListing = async (
             status: "available",
             $or: [
                 { title: { $regex: search, $options: "i" } },
-                { description: { $regex: search, $options: "i" } }
-            ]
+                { description: { $regex: search, $options: "i" } },
+            ],
         }).populate("seller", "name");
 
         return res.status(200).json({
             message: "Search completed successfully",
             total: listings.length,
-            listings
+            listings,
         });
 
     } catch (error) {
         console.error("SEARCH LISTINGS ERROR:", error);
 
         return res.status(500).json({
-            message: "Failed to search listings"
+            message: "Failed to search listings",
         });
     }
 };
 
+
+// UPLOAD LISTING IMAGE
 export const uploadListingImage = async (
     req: Request,
     res: Response
@@ -334,9 +415,10 @@ export const uploadListingImage = async (
     try {
         if (!req.file) {
             return res.status(400).json({
-                message: "Please select an image"
+                message: "Please select an image",
             });
         }
+
         const imageHash = crypto
             .createHash("sha256")
             .update(req.file.buffer)
@@ -346,28 +428,28 @@ export const uploadListingImage = async (
 
         if (existingListing) {
             return res.status(409).json({
-                message: "This image has already been used for another listing."
+                message: "This image has already been used for another listing.",
             });
         }
 
         const uploadStream = cloudinary.uploader.upload_stream(
             {
                 folder: "castmind-listings",
-                resource_type: "image"
+                resource_type: "image",
             },
             (error, result) => {
                 if (error || !result) {
                     console.error("CLOUDINARY ERROR:", error);
 
                     return res.status(500).json({
-                        message: "Image upload failed"
+                        message: "Image upload failed",
                     });
                 }
 
                 return res.status(200).json({
                     message: "Image uploaded successfully",
                     imageUrl: result.secure_url,
-                    imageHash
+                    imageHash,
                 });
             }
         );
@@ -378,7 +460,7 @@ export const uploadListingImage = async (
         console.error("IMAGE UPLOAD ERROR:", error);
 
         return res.status(500).json({
-            message: "Failed to upload image"
+            message: "Failed to upload image",
         });
     }
 };

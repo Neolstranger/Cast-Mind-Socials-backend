@@ -66,6 +66,34 @@ const listingSchema = new Schema(
             type: String,
             default: null,
         },
+                deliveryMethod: {
+            type: String,
+            enum: ["automatic", "manual"],
+            default: "manual",
+        },
+
+        deliveryCredentials: {
+            type: {
+                username: {
+                    type: String,
+                    default: null,
+                },
+                password: {
+                    type: String,
+                    default: null,
+                },
+                recoveryContact: {
+                    type: String,
+                    default: null,
+                },
+                instructions: {
+                    type: String,
+                    default: null,
+                },
+            },
+            default: null,
+            select: false,
+        },
     },
     {
         timestamps: true,

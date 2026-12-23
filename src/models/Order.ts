@@ -75,6 +75,38 @@ const orderSchema = new Schema(
             default: null,
         },
 
+        paymentConfirmedAt: {
+            type: Date,
+            default: null,
+        },
+
+        deliveryDeadline: {
+            type: Date,
+            default: null,
+        },
+
+        sellerEmailStatus: {
+            type: String,
+            enum: ["pending", "sending", "sent", "failed"],
+            default: "pending",
+        },
+
+        sellerEmailSentAt: {
+            type: Date,
+            default: null,
+        },
+
+        deliveryEmailStatus: {
+            type: String,
+            enum: ["pending", "sending", "sent", "failed"],
+            default: "pending",
+        },
+
+        deliveryEmailSentAt: {
+            type: Date,
+            default: null,
+        },
+
         buyerConfirmedAt: {
             type: Date,
             default: null,
@@ -84,7 +116,6 @@ const orderSchema = new Schema(
             type: String,
             default: null,
         },
-
         refundReason: {
             type: String,
             default: null,
@@ -99,7 +130,43 @@ const orderSchema = new Schema(
             type: Date,
             default: null,
         },
+        refundStatus: {
+            type: String,
+            enum: [
+                "none",
+                "requested",
+                "processing",
+                "needs_attention",
+                "refunded",
+                "failed",
+            ],
+            default: "none",
+        },
+
+        delivery: {
+            type: {
+                username: {
+                    type: String,
+                    default: null,
+                },
+                password: {
+                    type: String,
+                    default: null,
+                },
+                recoveryContact: {
+                    type: String,
+                    default: null,
+                },
+                instructions: {
+                    type: String,
+                    default: null,
+                },
+            },
+            default: null,
+            select: false,
+        },
     },
+
     { timestamps: true }
 );
 
