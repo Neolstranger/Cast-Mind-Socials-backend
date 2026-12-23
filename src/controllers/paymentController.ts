@@ -1042,3 +1042,36 @@ export const approveRefund = async (
         });
     }
 };
+
+export const getBuyerOrders = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        const orders = await Order.find({
+            buyer: req.user.userId,
+            paymentStatus: "success",
+        })
+            .populate("listing", "title category price image deliveryMethod")
+            .populate("seller", "name email")
+            .sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            message: "Buyer orders retrieved successfully",
+            orders,
+        });
+
+    } catch (error) {
+        console.error("GET BUYER ORDERS ERROR:", error);
+
+        return res.status(500).json({
+            message: "Unable to retrieve your orders",
+        });
+    }
+};

@@ -9,6 +9,7 @@ import {
      getRefundRequests,
        approveRefund,
        reconcileRefund,
+       getBuyerOrders,
 } from "../controllers/paymentController.js";
 
 import { protect } from "../middleware/authMiddleware.js";
@@ -43,4 +44,5 @@ router.get(
     protect,
     reconcileRefund
 );
+router.get("/buyer-orders", protect, getBuyerOrders);
 export default router;
