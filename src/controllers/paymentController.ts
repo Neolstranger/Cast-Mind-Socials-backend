@@ -235,14 +235,13 @@ export const handlePaystackWebhook = async (
 
             // If Paystack supplies a refund reference, verify it matches ours.
             if (
-                refundData.refund_reference &&
-                refundOrder.refundReference &&
+                !refundData.refund_reference ||
+                !refundOrder.refundReference ||
                 refundData.refund_reference !== refundOrder.refundReference
             ) {
-                console.error("Refund reference mismatch");
+                console.error("Refund reference missing or mismatch");
                 return res.sendStatus(200);
             }
-
             switch (event.event) {
                 case "refund.pending":
                 case "refund.processing":
@@ -263,11 +262,12 @@ export const handlePaystackWebhook = async (
                         await refundOrder.save();
                     }
                     break;
-                    
+
                 case "refund.processed":
                     if (refundOrder.refundStatus !== "refunded") {
                         refundOrder.refundStatus = "refunded";
                         refundOrder.status = "refunded";
+                        refundOrder.paymentStatus = "refunded";
                         refundOrder.refundProcessedAt = new Date();
 
                         await refundOrder.save();
@@ -359,6 +359,11 @@ export const handlePaystackWebhook = async (
             order.paymentStatus = "success";
             order.paymentConfirmedAt = confirmedAt;
             order.status = "awaiting_delivery";
+            const commissionAmount = Math.round(order.amount * 0.05);
+            const sellerEarnings = order.amount - commissionAmount;
+
+            order.commissionAmount = commissionAmount;
+            order.sellerEarnings = sellerEarnings;
 
             if (listingSold.deliveryMethod === "manual") {
                 order.deliveryDeadline = new Date(
@@ -708,7 +713,11 @@ export const requestDeliveryRefund = async (
             });
         }
 
-        if (order.status === "delivered" || order.deliverySubmittedAt) {
+        if (
+            order.status === "delivered" ||
+            order.status === "disputed" ||
+            order.deliverySubmittedAt
+        ) {
             return res.status(400).json({
                 message: "This order has already been delivered",
             });
@@ -1000,7 +1009,13 @@ export const approveRefund = async (
             }
         );
 
-        const refund = response.data.data?.[0];
+        const refunds = response.data.data;
+
+        const refund = Array.isArray(refunds)
+            ? refunds.find(
+                (item: any) => item.reference === order.refundReference
+            )
+            : null;
 
         if (!refund) {
             return res.status(404).json({
@@ -1011,7 +1026,9 @@ export const approveRefund = async (
         if (refund.status === "processed") {
             order.refundStatus = "refunded";
             order.status = "refunded";
+            order.paymentStatus = "refunded";
             order.refundProcessedAt = new Date();
+
 
         } else if (refund.status === "failed") {
             order.refundStatus = "failed";
@@ -1072,6 +1089,391 @@ export const getBuyerOrders = async (
 
         return res.status(500).json({
             message: "Unable to retrieve your orders",
+        });
+    }
+};
+export const getPaystackBanks = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        const secretKey = process.env.PAYSTACK_SECRET_KEY;
+
+        if (!secretKey) {
+            throw new Error("Paystack secret key is missing");
+        }
+
+        const response = await axios.get(
+            "https://api.paystack.co/bank",
+            {
+                params: {
+                    country: "nigeria",
+                    currency: "NGN",
+                    perPage: 100,
+                },
+                headers: {
+                    Authorization: `Bearer ${secretKey}`,
+                },
+            }
+        );
+
+        return res.status(200).json({
+            message: "Banks retrieved successfully",
+            banks: response.data.data,
+        });
+
+    } catch (error: any) {
+        console.error(
+            "GET PAYSTACK BANKS ERROR:",
+            error.response?.data || error.message
+        );
+
+        return res.status(500).json({
+            message: "Unable to retrieve banks",
+        });
+    }
+};
+export const resolveBankAccount = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        const { accountNumber, bankCode } = req.body;
+
+        if (!/^\d{10}$/.test(accountNumber || "")) {
+            return res.status(400).json({
+                message: "Enter a valid 10-digit account number",
+            });
+        }
+
+        if (!bankCode) {
+            return res.status(400).json({
+                message: "Bank code is required",
+            });
+        }
+
+        const secretKey = process.env.PAYSTACK_SECRET_KEY;
+
+        if (!secretKey) {
+            throw new Error("Paystack secret key is missing");
+        }
+
+        const response = await axios.get(
+            "https://api.paystack.co/bank/resolve",
+            {
+                params: {
+                    account_number: accountNumber,
+                    bank_code: bankCode,
+                },
+                headers: {
+                    Authorization: `Bearer ${secretKey}`,
+                },
+            }
+        );
+
+        return res.status(200).json({
+            message: "Bank account verified successfully",
+            accountName: response.data.data.account_name,
+            accountNumber: response.data.data.account_number,
+        });
+
+    } catch (error: any) {
+        console.error(
+            "BANK ACCOUNT RESOLUTION ERROR:",
+            error.response?.data || error.message
+        );
+
+        return res.status(400).json({
+            message: "Unable to verify this bank account. Check the details and try again.",
+        });
+    }
+};
+export const createSellerRecipient = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        if (req.user.role === "buyer") {
+            return res.status(403).json({
+                message: "Buyers cannot register payout accounts",
+            });
+        }
+
+        const { accountNumber, bankCode, bankName } = req.body;
+
+        if (!/^\d{10}$/.test(accountNumber || "") || !bankCode) {
+            return res.status(400).json({
+                message: "Valid account number and bank code are required",
+            });
+        }
+
+        const seller = await User.findById(req.user.userId);
+
+        if (!seller) {
+            return res.status(404).json({
+                message: "Seller account not found",
+            });
+        }
+
+        if (seller.get("payoutDetails.recipientCode")) {
+            return res.status(409).json({
+                message: "A payout account is already registered",
+            });
+        }
+
+        const secretKey = process.env.PAYSTACK_SECRET_KEY;
+
+        if (!secretKey) {
+            throw new Error("Paystack secret key is missing");
+        }
+
+        // Verify the bank account directly with Paystack.
+        const verification = await axios.get(
+            "https://api.paystack.co/bank/resolve",
+            {
+                params: {
+                    account_number: accountNumber,
+                    bank_code: bankCode,
+                },
+                headers: {
+                    Authorization: `Bearer ${secretKey}`,
+                },
+            }
+        );
+
+        const accountName = verification.data.data.account_name;
+
+        // Register the verified account as a Paystack recipient.
+        const recipientResponse = await axios.post(
+            "https://api.paystack.co/transferrecipient",
+            {
+                type: "nuban",
+                name: accountName,
+                account_number: accountNumber,
+                bank_code: bankCode,
+                currency: "NGN",
+            },
+            {
+                headers: {
+                    Authorization: `Bearer ${secretKey}`,
+                    "Content-Type": "application/json",
+                },
+            }
+        );
+
+        const recipientCode =
+            recipientResponse.data.data.recipient_code;
+
+        if (!recipientCode) {
+            throw new Error("Paystack did not return a recipient code");
+        }
+
+        // Save only the recipient code and masked account details.
+        seller.set("payoutDetails", {
+            bankName: bankName || null,
+            bankCode,
+            accountName,
+            recipientCode,
+            accountNumberLast4: accountNumber.slice(-4),
+            isVerified: true,
+        });
+
+        await seller.save();
+
+        return res.status(200).json({
+            message: "Payout account registered successfully",
+            payoutDetails: {
+                bankName: bankName || null,
+                accountName,
+                accountNumberLast4: accountNumber.slice(-4),
+                isVerified: true,
+            },
+        });
+
+    } catch (error: any) {
+        console.error(
+            "CREATE SELLER RECIPIENT ERROR:",
+            error.response?.data || error.message
+        );
+
+        return res.status(400).json({
+            message: "Unable to register payout account. Please check the bank details and try again.",
+        });
+    }
+};
+
+export const confirmOrder = async (req: AuthRequest, res: Response) => {
+    try {
+        if (req.user?.role !== "buyer") {
+            return res.status(403).json({
+                message: "Only buyers can confirm orders",
+            });
+        }
+
+        const confirmedAt = new Date();
+
+        const order = await Order.findOneAndUpdate(
+            {
+                _id: req.params.orderId,
+                buyer: req.user.userId,
+                paymentStatus: "success",
+                status: "delivered",
+                refundStatus: "none",
+                deliverySubmittedAt: { $ne: null },
+                buyerConfirmedAt: null,
+            },
+            {
+                $set: {
+                    buyerConfirmedAt: confirmedAt,
+                    completedAt: confirmedAt,
+                    status: "completed",
+                },
+            },
+            { new: true }
+        );
+
+        if (!order) {
+            return res.status(400).json({
+                message: "Order cannot be confirmed. It may not be delivered, may already be completed, or may have a dispute.",
+            });
+        }
+
+        return res.status(200).json({
+            message: "Order confirmed successfully",
+            order,
+        });
+    } catch (error) {
+        console.error("Confirm order error:", error);
+
+        return res.status(500).json({
+            message: "Failed to confirm order",
+        });
+    }
+};
+
+export const reportOrderProblem = async (req: AuthRequest, res: Response) => {
+    try {
+        if (req.user?.role !== "buyer") {
+            return res.status(403).json({
+                message: "Only buyers can report an order problem",
+            });
+        }
+
+        const { reason } = req.body;
+
+        if (!reason || typeof reason !== "string" || !reason.trim()) {
+            return res.status(400).json({
+                message: "Please provide a reason for the dispute",
+            });
+        }
+
+        const disputedAt = new Date();
+        const sixHoursAgo = new Date(
+            disputedAt.getTime() - 6 * 60 * 60 * 1000
+        );
+
+        const order = await Order.findOneAndUpdate(
+            {
+                _id: req.params.orderId,
+                buyer: req.user.userId,
+                paymentStatus: "success",
+                status: "delivered",
+                refundStatus: "none",
+                deliverySubmittedAt: { $gte: sixHoursAgo, $lte: disputedAt },
+                buyerConfirmedAt: null,
+            },
+            {
+                $set: {
+                    status: "disputed",
+                    disputeReason: reason.trim(),
+                    disputedAt,
+                },
+            },
+            { new: true }
+        );
+
+        if (!order) {
+            return res.status(400).json({
+                message: "This order cannot be disputed. The review period may have expired, or the order may already be completed or disputed.",
+            });
+        }
+
+        return res.status(200).json({
+            message: "Problem reported successfully. Your order is now under review.",
+            order,
+        });
+    } catch (error) {
+        console.error("Report order problem error:", error);
+
+        return res.status(500).json({
+            message: "Failed to report order problem",
+        });
+    }
+};
+
+export const autoCompleteOrders = async (req: Request, res: Response) => {
+    try {
+        const cronSecret = process.env.ORDER_AUTOCOMPLETE_SECRET;
+
+        if (
+            !cronSecret ||
+            req.headers["x-cron-secret"] !== cronSecret
+        ) {
+            return res.status(401).json({
+                message: "Unauthorized",
+            });
+        }
+
+        const sixHoursAgo = new Date(
+            Date.now() - 6 * 60 * 60 * 1000
+        );
+
+        const result = await Order.updateMany(
+            {
+                paymentStatus: "success",
+                status: "delivered",
+                refundStatus: "none",
+                buyerConfirmedAt: null,
+                deliverySubmittedAt: {
+                    $type: "date",
+                    $lte: sixHoursAgo,
+                },
+            },
+            {
+                $set: {
+                    status: "completed",
+                    completedAt: new Date(),
+                },
+            }
+        );
+
+        return res.status(200).json({
+            message: "Automatic order completion check finished",
+            completedOrders: result.modifiedCount,
+        });
+    } catch (error) {
+        console.error("Automatic order completion error:", error);
+
+        return res.status(500).json({
+            message: "Failed to complete eligible orders",
         });
     }
 };

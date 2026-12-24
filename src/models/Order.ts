@@ -70,6 +70,18 @@ const orderSchema = new Schema(
             default: "pending",
         },
 
+        commissionAmount: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+
+        sellerEarnings: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+
         deliverySubmittedAt: {
             type: Date,
             default: null,
@@ -112,6 +124,18 @@ const orderSchema = new Schema(
             default: null,
         },
 
+        completedAt: {
+            type: Date,
+            default: null,
+        },
+        disputeReason: {
+            type: String,
+            default: null,
+        },
+        disputedAt: {
+            type: Date,
+            default: null,
+        },
         refundReference: {
             type: String,
             default: null,

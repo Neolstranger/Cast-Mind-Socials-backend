@@ -28,6 +28,32 @@ const userSchema = new Schema(
             type: Boolean,
             default: false,
         },
+                payoutDetails: {
+            bankName: {
+                type: String,
+                default: null,
+            },
+            bankCode: {
+                type: String,
+                default: null,
+            },
+            accountName: {
+                type: String,
+                default: null,
+            },
+            recipientCode: {
+                type: String,
+                default: null,
+            },
+            accountNumberLast4: {
+                type: String,
+                default: null,
+            },
+            isVerified: {
+                type: Boolean,
+                default: false,
+            },
+        },
     },
 
     {
