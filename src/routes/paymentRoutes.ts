@@ -16,9 +16,12 @@ import {
     getPaystackBanks,
     resolveBankAccount,
     createSellerRecipient,
-      confirmOrder,
-      reportOrderProblem,
-      autoCompleteOrders
+    confirmOrder,
+    reportOrderProblem,
+    autoCompleteOrders,
+    approveSellerPayout,
+    reconcileSellerPayout,
+    getBuyerDelivery
 } from "../controllers/paymentController.js";
 
 
@@ -58,7 +61,12 @@ router.post(
     authorizeRoles("admin", "superadmin"),
     approveRefund
 );
-
+router.post(
+    "/:orderId/approve-payout",
+    protect,
+    authorizeRoles("admin", "superadmin"),
+    approveSellerPayout
+);
 router.get(
     "/:orderId/reconcile-refund",
     protect,
@@ -67,4 +75,15 @@ router.get(
 );
 router.get("/buyer-orders", protect, getBuyerOrders);
 router.post("/auto-complete-orders", autoCompleteOrders);
+router.post(
+    "/:orderId/reconcile-payout",
+    protect,
+    authorizeRoles("admin", "superadmin"),
+    reconcileSellerPayout
+);
+router.get(
+    "/:orderId/delivery",
+    protect,
+    getBuyerDelivery
+);
 export default router;

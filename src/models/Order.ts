@@ -66,10 +66,28 @@ const orderSchema = new Schema(
 
         payoutStatus: {
             type: String,
-            enum: ["pending", "processing", "paid", "failed"],
+            enum: ["pending", "processing", "paid", "failed", "reversed"],
             default: "pending",
         },
+        payoutReference: {
+            type: String,
+            default: null,
+        },
 
+        payoutTransferCode: {
+            type: String,
+            default: null,
+        },
+
+        payoutPaidAt: {
+            type: Date,
+            default: null,
+        },
+
+        payoutFailureReason: {
+            type: String,
+            default: null,
+        },
         commissionAmount: {
             type: Number,
             default: 0,
@@ -193,7 +211,25 @@ const orderSchema = new Schema(
 
     { timestamps: true }
 );
+orderSchema.index(
+    { payoutReference: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            payoutReference: { $type: "string" },
+        },
+    }
+);
 
+orderSchema.index(
+    { refundReference: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            refundReference: { $type: "string" },
+        },
+    }
+);
 const Order = mongoose.model("Order", orderSchema);
 
 export default Order;
