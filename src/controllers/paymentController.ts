@@ -199,18 +199,7 @@ export const initializePayment = async (
             error.response?.data || error.message
         );
 
-        /*
-         * Important:
-         * Do not delete the order or release the reservation here.
-         *
-         * If Paystack received the request but its response was lost,
-         * deleting the order could leave a successful payment without
-         * a matching order.
-         *
-         * The reservation expires after 30 minutes. Any uncertain
-         * payment must be checked against Paystack before retrying.
-         */
-
+        
         if (createdOrderId) {
             return res.status(202).json({
                 message:
@@ -244,10 +233,7 @@ export const initializePayment = async (
 };
 
 
-/* =========================================================
-   2. PAYSTACK WEBHOOK
-========================================================= */
-
+    
 export const handlePaystackWebhook = async (
     req: Request,
     res: Response
@@ -516,9 +502,6 @@ export const handlePaystackWebhook = async (
         }
 
 
-        /* -----------------------------------------------
-           CUSTOMER PAYMENT WEBHOOK
-        ----------------------------------------------- */
 
         if (event.event !== "charge.success") {
             return res.sendStatus(200);
@@ -576,11 +559,7 @@ export const handlePaystackWebhook = async (
             return res.sendStatus(200);
         }
 
-        /*
-         * Atomically claim the payment.
-         * Only one webhook request can move this order from pending
-         * to success.
-         */
+        
         const claimedOrder = await Order.findOneAndUpdate(
             {
                 _id: order._id,
@@ -615,7 +594,6 @@ export const handlePaystackWebhook = async (
             return res.sendStatus(409);
         }
 
-        // Confirm that this order owns the listing reservation.
         const listingSold = await Listing.findOneAndUpdate(
             {
                 _id: claimedOrder.listing,
@@ -644,7 +622,7 @@ export const handlePaystackWebhook = async (
             return res.sendStatus(500);
         }
 
-        // Set the manual delivery deadline.
+        
         
         if (listingSold.deliveryMethod === "automatic") {
             const listingWithCredentials = await Listing.findById(
@@ -664,9 +642,6 @@ export const handlePaystackWebhook = async (
                     "Automatic delivery username and password are missing"
                 );
             }
-
-            // Decrypt credentials from Listing, then encrypt them
-            // again before storing them in Order.
             const encryptedDelivery = {
                 username: encrypt(decrypt(credentials.username)),
                 password: encrypt(decrypt(credentials.password)),
@@ -712,10 +687,6 @@ export const handlePaystackWebhook = async (
     }
 };
 
-
-/* =========================================================
-   3. GET SELLER ORDERS
-========================================================= */
 
 export const getSellerOrders = async (
     req: AuthRequest,
