@@ -10,6 +10,8 @@ interface AuthRequest extends Request {
     };
 }
 
+const INACTIVITY_LIMIT = 30 * 60 * 1000;
+
 export const protect = async (
     req: AuthRequest,
     res: Response,
@@ -49,7 +51,6 @@ export const protect = async (
             });
         }
 
-        // Check the user's current account status in MongoDB
         const user = await User.findById(decoded.userId);
 
         if (!user) {
@@ -62,6 +63,28 @@ export const protect = async (
             return res.status(403).json({
                 message: "Your account has been blocked. Contact support.",
             });
+        }
+
+        const now = new Date();
+
+        // Handle existing accounts without an activity timestamp
+        if (!user.lastActivityAt) {
+            user.lastActivityAt = now;
+            await user.save();
+        } else {
+            const inactiveTime =
+                now.getTime() - user.lastActivityAt.getTime();
+
+            if (inactiveTime >= INACTIVITY_LIMIT) {
+                return res.status(401).json({
+                    message: "Session expired due to inactivity. Please log in again.",
+                    code: "SESSION_EXPIRED",
+                });
+            }
+
+            // Update the user's last activity
+            user.lastActivityAt = now;
+            await user.save();
         }
 
         req.user = {
@@ -79,7 +102,6 @@ export const protect = async (
         });
     }
 };
-
 
 export const authorizeRoles = (...roles: string[]) => (
     req: AuthRequest,

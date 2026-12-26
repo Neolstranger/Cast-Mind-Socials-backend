@@ -59,7 +59,7 @@ export const loginUser = async (req: Request, res: Response) => {
             });
         }
 
-        
+
         const user = await User.findOne({ email });
 
         if (!user) {
@@ -82,7 +82,8 @@ export const loginUser = async (req: Request, res: Response) => {
                 message: "Invalid email or password",
             });
         }
-
+        user.lastActivityAt = new Date();
+        await user.save();
         // Generate JWT token
         const token = jwt.sign(
             {

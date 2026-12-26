@@ -37,6 +37,20 @@ interface DeliveryEmailOptions {
     listingTitle: string;
 }
 
+function escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, (char) => {
+        const entities: Record<string, string> = {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+        };
+
+        return entities[char];
+    });
+}
+
 export async function sendDeliveryEmail({
     buyerEmail,
     buyerName,
@@ -49,8 +63,7 @@ export async function sendDeliveryEmail({
         throw new Error("FRONTEND_URL is not configured");
     }
 
-    const deliveryUrl = `${frontendUrl}/my-orders/${encodeURIComponent(orderId)}`;
-
+    const deliveryUrl = `${frontendUrl}/my-orders`;
     return sendEmail({
         to: buyerEmail,
         subject: "Your Castmind Socials purchase is ready",

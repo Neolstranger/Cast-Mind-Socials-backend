@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import type { Request, Response } from "express";
 import axios from "axios";
 import crypto from "crypto";
@@ -199,7 +200,7 @@ export const initializePayment = async (
             error.response?.data || error.message
         );
 
-        
+
         if (createdOrderId) {
             return res.status(202).json({
                 message:
@@ -232,8 +233,82 @@ export const initializePayment = async (
     }
 };
 
+export const verifyCustomerPayment = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        const userId = req.user?.userId;
+        const { reference } = req.body;
 
-    
+        if (!userId) {
+            return res.status(401).json({
+                message: "Unauthorized",
+            });
+        }
+
+        if (!reference) {
+            return res.status(400).json({
+                message: "Payment reference is required",
+            });
+        }
+
+        const order = await Order.findOne({
+            paymentReference: reference,
+            buyer: userId,
+        });
+
+        if (!order) {
+            return res.status(404).json({
+                message: "Order not found",
+            });
+        }
+
+        if (
+            order.paymentStatus === "success" &&
+            ["awaiting_delivery", "delivered", "completed", "disputed"].includes(order.status)
+        ) {
+            return res.status(200).json({
+                success: true,
+                message: "Payment successful",
+                orderId: order._id,
+            });
+        }
+
+        const response = await axios.get(
+            `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+            {
+                headers: getPaystackHeaders(),
+            }
+        );
+
+        const payment = response.data.data;
+
+        if (
+            payment.status !== "success" ||
+            payment.reference !== reference ||
+            payment.amount !== Math.round(Number(order.amount) * 100) ||
+            payment.currency !== "NGN"
+        ) {
+            return res.status(400).json({
+                message: "Payment has not been confirmed",
+            });
+        }
+
+        return res.status(202).json({
+            pending: true,
+            message: "Payment received. Waiting for order confirmation.",
+        });
+
+    } catch (error) {
+        console.error("PAYMENT VERIFICATION ERROR:", error);
+
+        return res.status(500).json({
+            message: "Unable to verify payment",
+        });
+    }
+};
+
 export const handlePaystackWebhook = async (
     req: Request,
     res: Response
@@ -503,6 +578,11 @@ export const handlePaystackWebhook = async (
 
 
 
+
+        /* -----------------------------------------------
+           CUSTOMER PAYMENT WEBHOOK
+        ----------------------------------------------- */
+
         if (event.event !== "charge.success") {
             return res.sendStatus(200);
         }
@@ -518,14 +598,13 @@ export const handlePaystackWebhook = async (
         });
 
         if (!order) {
+            console.error("Payment order not found:", reference);
             return res.sendStatus(404);
         }
 
         // Verify the payment directly with Paystack.
         const verification = await axios.get(
-            `https://api.paystack.co/transaction/verify/${encodeURIComponent(
-                reference
-            )}`,
+            `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
             {
                 headers: getPaystackHeaders(),
                 timeout: 20000,
@@ -535,158 +614,250 @@ export const handlePaystackWebhook = async (
         const transaction = verification.data?.data;
 
         if (
+            !verification.data?.status ||
             !transaction ||
             transaction.status !== "success" ||
             transaction.reference !== reference ||
             transaction.amount !== order.amount ||
             transaction.currency !== order.currency
         ) {
+            console.error("Payment verification failed:", reference);
             return res.sendStatus(400);
         }
 
-        // If already processed, do not sell the listing again.
+        // Avoid processing the same successful payment twice.
         if (order.paymentStatus === "success") {
-            await notifySellerNewOrder(order._id.toString());
-
-            const existingListing = await Listing.findById(
-                order.listing
-            );
-
-            if (existingListing?.deliveryMethod === "automatic") {
-                await notifyBuyerDelivery(order._id.toString());
-            }
-
             return res.sendStatus(200);
         }
 
-        
-        const claimedOrder = await Order.findOneAndUpdate(
-            {
-                _id: order._id,
-                paymentStatus: "pending",
-                status: "pending_payment",
-            },
-            {
-                $set: {
-                    paymentStatus: "success",
-                    paymentConfirmedAt: new Date(),
-                    status: "awaiting_delivery",
-                    commissionAmount: Math.round(
-                        order.amount * COMMISSION_RATE
-                    ),
-                    sellerEarnings:
-                        order.amount -
-                        Math.round(order.amount * COMMISSION_RATE),
-                    deliveryDeadline: new Date(Date.now() + DELIVERY_PERIOD),
-                },
-            },
-            { new: true }
-        );
+        let processedOrder: any = null;
+        let automaticDelivery = false;
+        let alreadyProcessed = false;
 
-        if (!claimedOrder) {
-            // Another webhook may have processed it.
-            const latestOrder = await Order.findById(order._id);
+        const session = await mongoose.startSession();
 
-            if (latestOrder?.paymentStatus === "success") {
-                return res.sendStatus(200);
-            }
+        try {
+            await session.withTransaction(async () => {
 
-            return res.sendStatus(409);
-        }
+                // Re-check the order inside the transaction.
+                const currentOrder = await Order.findById(
+                    order._id
+                ).session(session);
 
-        const listingSold = await Listing.findOneAndUpdate(
-            {
-                _id: claimedOrder.listing,
-                isReserved: true,
-                reservationReference: reference,
-                status: "available",
-            },
-            {
-                $set: {
-                    status: "sold",
-                    isReserved: false,
-                    reservationExpiresAt: null,
-                    reservationReference: null,
-                },
-            },
-            { new: true }
-        );
+                if (!currentOrder) {
+                    throw new Error("Order no longer exists");
+                }
 
-        if (!listingSold) {
-            console.error(
-                "Paid order has no matching reserved listing:",
-                claimedOrder._id
-            );
+                // Another webhook may have processed it.
+                if (currentOrder.paymentStatus === "success") {
+                    alreadyProcessed = true;
+                    return;
+                }
 
-           
-            return res.sendStatus(500);
-        }
+                if (
+                    currentOrder.paymentStatus !== "pending" ||
+                    currentOrder.status !== "pending_payment"
+                ) {
+                    throw new Error(
+                        "Order is not in a payable state"
+                    );
+                }
 
-        
-        
-        if (listingSold.deliveryMethod === "automatic") {
-            const listingWithCredentials = await Listing.findById(
-                claimedOrder.listing
-            ).select("+deliveryCredentials");
-
-            if (!listingWithCredentials?.deliveryCredentials) {
-                throw new Error(
-                    "Automatic delivery credentials are missing"
+                // Load the listing and its credentials when necessary.
+                const listingQuery = Listing.findById(
+                    currentOrder.listing
                 );
-            }
 
-            const credentials = listingWithCredentials.deliveryCredentials;
+                const listingForSale =
+                    await listingQuery
+                        .select("+deliveryCredentials")
+                        .session(session);
 
-            if (!credentials.username || !credentials.password) {
-                throw new Error(
-                    "Automatic delivery username and password are missing"
-                );
-            }
-            const encryptedDelivery = {
-                username: encrypt(decrypt(credentials.username)),
-                password: encrypt(decrypt(credentials.password)),
+                if (!listingForSale) {
+                    throw new Error(
+                        "Listing not found for paid order"
+                    );
+                }
 
-                recoveryContact: credentials.recoveryContact
-                    ? encrypt(decrypt(credentials.recoveryContact))
-                    : null,
+                if (
+                    listingForSale.deliveryMethod === "automatic"
+                ) {
+                    const credentials =
+                        listingForSale.deliveryCredentials;
 
-                instructions: credentials.instructions
-                    ? encrypt(decrypt(credentials.instructions))
-                    : null,
-            };
+                    if (
+                        !credentials?.username ||
+                        !credentials?.password
+                    ) {
+                        throw new Error(
+                            "Automatic delivery credentials are missing"
+                        );
+                    }
 
-            const deliveredOrder = await Order.findOneAndUpdate(
-                {
-                    _id: claimedOrder._id,
-                    paymentStatus: "success",
-                    status: "awaiting_delivery",
-                    deliverySubmittedAt: null,
-                    refundStatus: "none",
-                },
-                {
-                    $set: {
-                        delivery: encryptedDelivery,
-                        status: "delivered",
-                        deliverySubmittedAt: new Date(),
+                    automaticDelivery = true;
+                }
+
+                // Convert the reserved listing into a sold listing.
+                // This must match the reservation created at checkout.
+                const listingSold = await Listing.findOneAndUpdate(
+                    {
+                        _id: currentOrder.listing,
+                        status: "available",
+                        isReserved: true,
+                        reservationReference: reference,
                     },
-                },
-                { new: true }
-            );
+                    {
+                        $set: {
+                            status: "sold",
+                            isReserved: false,
+                            reservationExpiresAt: null,
+                            reservationReference: null,
+                        },
+                    },
+                    {
+                        new: true,
+                        session,
+                    }
+                );
 
-            if (deliveredOrder) {
+                if (!listingSold) {
+                    throw new Error(
+                        "Listing reservation could not be confirmed. Payment requires reconciliation."
+                    );
+                }
+
+                const now = new Date();
+
+                const commissionAmount = Math.round(
+                    currentOrder.amount * COMMISSION_RATE
+                );
+
+                const orderUpdate: any = {
+                    paymentStatus: "success",
+                    paymentConfirmedAt: now,
+                    status: automaticDelivery
+                        ? "delivered"
+                        : "awaiting_delivery",
+                    commissionAmount,
+                    sellerEarnings:
+                        currentOrder.amount - commissionAmount,
+                    deliveryDeadline: new Date(
+                        now.getTime() + DELIVERY_PERIOD
+                    ),
+                };
+
+                // Prepare automatic delivery securely.
+                if (automaticDelivery) {
+                    const credentials =
+                        listingForSale.deliveryCredentials;
+
+                    if (
+                        !credentials?.username ||
+                        !credentials.password
+                    ) {
+                        throw new Error(
+                            "Automatic delivery credentials are missing"
+                        );
+                    }
+
+                    orderUpdate.delivery = {
+                        username: encrypt(
+                            decrypt(credentials.username)
+                        ),
+                        password: encrypt(
+                            decrypt(credentials.password)
+                        ),
+                        recoveryContact:
+                            credentials.recoveryContact
+                                ? encrypt(
+                                    decrypt(
+                                        credentials.recoveryContact
+                                    )
+                                )
+                                : null,
+                        instructions:
+                            credentials.instructions
+                                ? encrypt(
+                                    decrypt(
+                                        credentials.instructions
+                                    )
+                                )
+                                : null,
+                    };
+
+                    orderUpdate.deliverySubmittedAt = now;
+                }
+
+                // Mark the order paid only after the listing sale
+                // has succeeded inside this same transaction.
+                processedOrder = await Order.findOneAndUpdate(
+                    {
+                        _id: currentOrder._id,
+                        paymentStatus: "pending",
+                        status: "pending_payment",
+                    },
+                    {
+                        $set: orderUpdate,
+                    },
+                    {
+                        new: true,
+                        session,
+                    }
+                );
+
+                if (!processedOrder) {
+                    throw new Error(
+                        "Unable to update paid order"
+                    );
+                }
+            });
+
+        } finally {
+            await session.endSession();
+        }
+
+        if (alreadyProcessed) {
+            return res.sendStatus(200);
+        }
+
+        if (!processedOrder) {
+            throw new Error(
+                "Payment transaction completed without an updated order"
+            );
+        }
+
+        // Notifications happen only after the transaction commits.
+        // Email failures must not undo a successful payment.
+        try {
+            await notifySellerNewOrder(
+                processedOrder._id.toString()
+            );
+        } catch (notificationError) {
+            console.error(
+                "SELLER ORDER NOTIFICATION FAILED:",
+                notificationError
+            );
+        }
+
+        if (automaticDelivery) {
+            try {
                 await notifyBuyerDelivery(
-                    claimedOrder._id.toString()
+                    processedOrder._id.toString()
+                );
+            } catch (notificationError) {
+                console.error(
+                    "BUYER DELIVERY NOTIFICATION FAILED:",
+                    notificationError
                 );
             }
         }
-        return res.sendStatus(200);
 
+        return res.sendStatus(200);
     } catch (error) {
         console.error("PAYSTACK WEBHOOK ERROR:", error);
         return res.sendStatus(500);
     }
 };
-
 
 export const getSellerOrders = async (
     req: AuthRequest,
@@ -774,7 +945,8 @@ export const notifyBuyerDelivery = async (
         { new: true }
     )
         .populate("buyer", "name email")
-        .populate("listing", "title");
+        .populate("listing", "title deliveryMethod");
+
 
     if (!claimedOrder) {
         return;
@@ -951,12 +1123,12 @@ export const submitManualDelivery = async (
    6. NOTIFY SELLER OF NEW ORDER
 ========================================================= */
 
-export const notifySellerNewOrder = async (
+export async function notifySellerNewOrder(
     orderId: string
-) => {
+) {
     const order = await Order.findById(orderId)
         .populate("seller", "name email")
-        .populate("listing", "title");
+        .populate("listing", "title deliveryMethod");
 
     if (!order) {
         throw new Error("Order not found");
@@ -985,8 +1157,7 @@ export const notifySellerNewOrder = async (
         { new: true }
     )
         .populate("seller", "name email")
-        .populate("listing", "title");
-
+        .populate("listing", "title deliveryMethod");
     if (!claimedOrder) {
         return;
     }
@@ -1001,10 +1172,7 @@ export const notifySellerNewOrder = async (
             orderId: claimedOrder._id.toString(),
             listingTitle: listing.title,
             amount: claimedOrder.amount,
-            deliveryMethod: claimedOrder.deliveryDeadline
-                ? "manual"
-                : "automatic",
-            deliveryDeadline:
+            deliveryMethod: listing.deliveryMethod, deliveryDeadline:
                 claimedOrder.deliveryDeadline ?? null,
         });
 
@@ -2429,4 +2597,4 @@ export const reconcileSellerPayout = async (
             message: "Failed to reconcile payout",
         });
     }
-};
+}

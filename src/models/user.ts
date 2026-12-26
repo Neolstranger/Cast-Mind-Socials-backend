@@ -28,7 +28,11 @@ const userSchema = new Schema(
             type: Boolean,
             default: false,
         },
-                payoutDetails: {
+        lastActivityAt: {
+            type: Date,
+            default: Date.now,
+        },
+        payoutDetails: {
             bankName: {
                 type: String,
                 default: null,
@@ -53,6 +57,7 @@ const userSchema = new Schema(
                 type: Boolean,
                 default: false,
             },
+
         },
     },
 

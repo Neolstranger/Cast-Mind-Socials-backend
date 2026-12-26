@@ -2,11 +2,12 @@ import express from "express";
 import {registerUser,loginUser, } from "../controllers/userControllers.js";
 import { protect,authorizeRoles } from "../middleware/authMiddleware.js";
 import {createListing,getAllListings,getMyListings} from "../controllers/listingController.js";
+import loginLimiter from "../middleware/loginLimiter.js";
 
 const router = express.Router();
 
 router.post("/register", registerUser);
-router.post("/login", loginUser);
+router.post("/login", loginLimiter,loginUser);
 router.get(
     "/my-listings",
     protect,

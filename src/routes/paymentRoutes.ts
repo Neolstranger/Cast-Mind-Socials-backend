@@ -21,7 +21,8 @@ import {
     autoCompleteOrders,
     approveSellerPayout,
     reconcileSellerPayout,
-    getBuyerDelivery
+    getBuyerDelivery,
+    verifyCustomerPayment,
 } from "../controllers/paymentController.js";
 
 
@@ -32,6 +33,7 @@ router.post(
     createSellerRecipient
 );
 router.post("/initialize", protect, initializePayment);
+router.post("/verify", protect, verifyCustomerPayment); 
 router.post("/webhook", handlePaystackWebhook);
 router.get("/seller-orders", protect, getSellerOrders);
 router.get("/banks", protect, getPaystackBanks);

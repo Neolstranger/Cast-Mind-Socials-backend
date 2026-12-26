@@ -20,10 +20,14 @@ app.use(cors());
 
 app.use(
     "/api/payments/webhook",
-    express.raw({ type: "application/json" })
+    express.raw({
+        type: "application/json",
+        limit: "1mb",
+    })
 );
 
 app.use(express.json());
+app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true }));
 
 app.use("/api/users", userRoutes);
