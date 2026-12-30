@@ -1,3 +1,4 @@
+
 import { Redis } from "ioredis";
 
 let redis: Redis | null = null;
@@ -14,11 +15,17 @@ const getRedis = (): Redis => {
     redis = new Redis(redisUrl, {
         maxRetriesPerRequest: 2,
         connectTimeout: 20000,
-        enableOfflineQueue: false,
+
+        // Allow commands to wait while Redis connects.
+        enableOfflineQueue: true,
+
         retryStrategy(times) {
-            const delay = Math.min(times * 1000, 10000);
-            return delay;
+            return Math.min(times * 1000, 10000);
         },
+    });
+
+    redis.on("connect", () => {
+        console.log("Redis connecting...");
     });
 
     redis.on("ready", () => {
@@ -27,6 +34,14 @@ const getRedis = (): Redis => {
 
     redis.on("error", (error: Error) => {
         console.error("Redis error:", error.message);
+    });
+
+    redis.on("close", () => {
+        console.log("Redis connection closed");
+    });
+
+    redis.on("reconnecting", () => {
+        console.log("Redis reconnecting...");
     });
 
     return redis;
