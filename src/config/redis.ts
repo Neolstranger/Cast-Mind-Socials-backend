@@ -16,7 +16,8 @@ const getRedis = (): Redis => {
         connectTimeout: 20000,
         enableOfflineQueue: false,
         retryStrategy(times) {
-            return times <= 3 ? 2000 : null;
+            const delay = Math.min(times * 1000, 10000);
+            return delay;
         },
     });
 
