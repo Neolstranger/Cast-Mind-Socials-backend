@@ -19,6 +19,12 @@ export const recordFailedLogin = async (
 ) => {
     const redis = getRedis();
     const key = getLoginKey(ip, email);
+    console.log("LOGIN REDIS STATUS:", redis.status);
+
+const attemptsResult = await redis.get(key);
+
+console.log("LOGIN REDIS GET RESULT:", attemptsResult);
+
 
     const attempts = await redis.incr(key);
 
@@ -68,13 +74,18 @@ const loginLimiter: RequestHandler = async (req, res, next) => {
 
         next();
     } catch (error) {
-        console.error("Login limiter error:", error);
+    console.error("LOGIN LIMITER ERROR:", error);
 
-        return res.status(503).json({
-            success: false,
-            message: "Security service temporarily unavailable. Please try again.",
-        });
+    if (error instanceof Error) {
+        console.error("ERROR MESSAGE:", error.message);
+        console.error("ERROR STACK:", error.stack);
     }
+
+    return res.status(503).json({
+        success: false,
+        message: "Security service temporarily unavailable. Please try again.",
+    });
+}
 };
 
 export default loginLimiter;

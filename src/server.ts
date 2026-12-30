@@ -1,4 +1,5 @@
 import "dotenv/config";
+import getRedis from "./config/redis.js";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -48,6 +49,14 @@ const startServer = async () => {
         app.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
         });
+        const redis = getRedis();
+
+try {
+    const result = await redis.ping();
+    console.log("PRODUCTION REDIS TEST:", result);
+} catch (error) {
+    console.error("PRODUCTION REDIS TEST FAILED:", error);
+}
     } catch (error) {
         console.error("Failed to start server:", error);
         process.exit(1);
