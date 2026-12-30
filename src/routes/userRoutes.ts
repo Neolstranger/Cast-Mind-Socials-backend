@@ -1,13 +1,26 @@
 import express from "express";
-import {registerUser,loginUser, } from "../controllers/userControllers.js";
+import {registerUser,loginUser,verifyEmail,resendVerificationEmail,forgotPassword,resetPassword, } from "../controllers/userControllers.js";
 import { protect,authorizeRoles } from "../middleware/authMiddleware.js";
 import {createListing,getAllListings,getMyListings} from "../controllers/listingController.js";
 import loginLimiter from "../middleware/loginLimiter.js";
+import registerLimiter from "../middleware/registerLimiter.js";
+import forgotPasswordLimiter from "../middleware/forgotPasswordLimiter.js";
+import resetPasswordLimiter from "../middleware/resetPasswordLimiter.js";
+import verificationLimiter from "../middleware/verificationLimiter.js";
 
 const router = express.Router();
 
-router.post("/register", registerUser);
-router.post("/login", loginLimiter,loginUser);
+router.post("/register", registerLimiter, registerUser);
+
+router.post("/login", loginLimiter, loginUser);
+
+router.post("/verify-email", verificationLimiter, verifyEmail);
+
+router.post("/resend-verification", verificationLimiter, resendVerificationEmail);
+
+router.post("/forgot-password", forgotPasswordLimiter, forgotPassword);
+
+router.post("/reset-password", resetPasswordLimiter, resetPassword);
 router.get(
     "/my-listings",
     protect,

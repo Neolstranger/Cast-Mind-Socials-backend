@@ -103,6 +103,78 @@ interface SellerOrderEmailOptions {
     deliveryDeadline: Date | null;
 }
 
+interface VerificationEmailOptions {
+    email: string;
+    name: string;
+    verificationUrl: string;
+}
+
+export async function sendVerificationEmail({
+    email,
+    name,
+    verificationUrl,
+}: VerificationEmailOptions) {
+    return sendEmail({
+        to: email,
+        subject: "Verify your Castmind Socials email",
+        html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+                <h2>Hello ${escapeHtml(name)},</h2>
+
+                <p>Thank you for registering with Castmind Socials.</p>
+
+                <p>Please verify your email address to activate your account.</p>
+
+                <a href="${verificationUrl}"
+                   style="display:inline-block;padding:12px 22px;
+                   background:#10B981;color:white;text-decoration:none;
+                   border-radius:6px;">
+                    Verify My Email
+                </a>
+
+                <p>This link expires in 15 minutes.</p>
+
+                <p>If you did not create this account, you can ignore this email.</p>
+            </div>
+        `,
+    });
+}
+
+interface PasswordResetEmailOptions {
+    email: string;
+    name: string;
+    resetUrl: string;
+}
+
+export async function sendPasswordResetEmail({
+    email,
+    name,
+    resetUrl,
+}: PasswordResetEmailOptions) {
+    return sendEmail({
+        to: email,
+        subject: "Reset your Castmind Socials password",
+        html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+                <h2>Hello ${escapeHtml(name)},</h2>
+
+                <p>We received a request to reset your password.</p>
+
+                <a href="${resetUrl}"
+                   style="display:inline-block;padding:12px 22px;
+                   background:#10B981;color:white;text-decoration:none;
+                   border-radius:6px;">
+                    Reset My Password
+                </a>
+
+                <p>This link expires in 15 minutes and can only be used once.</p>
+
+                <p>If you did not request a password reset, ignore this email.</p>
+            </div>
+        `,
+    });
+}
+
 export async function sendSellerOrderEmail({
     sellerEmail,
     sellerName,

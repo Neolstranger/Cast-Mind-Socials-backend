@@ -1,4 +1,6 @@
 import express from "express";
+import paymentLimiter from "../middleware/paymentLimiter.js";
+import bankResolutionLimiter from "../middleware/bankResolutionLimiter.js";
 import {
     protect,
     authorizeRoles
@@ -27,17 +29,31 @@ import {
 
 
 const router = express.Router();
+
+
+router.post(
+    "/initialize",
+    protect,
+    paymentLimiter,
+    initializePayment
+);
 router.post(
     "/register-payout-account",
     protect,
+    bankResolutionLimiter,
     createSellerRecipient
 );
-router.post("/initialize", protect, initializePayment);
+
 router.post("/verify", protect, verifyCustomerPayment); 
 router.post("/webhook", handlePaystackWebhook);
 router.get("/seller-orders", protect, getSellerOrders);
 router.get("/banks", protect, getPaystackBanks);
-router.post("/resolve-bank-account", protect, resolveBankAccount);
+router.post(
+    "/resolve-bank-account",
+    protect,
+    bankResolutionLimiter,
+    resolveBankAccount
+);
 router.post("/:orderId/confirm", protect, confirmOrder);
 router.post("/:orderId/report-problem", protect, reportOrderProblem);
 router.post(

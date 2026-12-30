@@ -1,3 +1,4 @@
+
 import mongoose, { Schema } from "mongoose";
 
 const userSchema = new Schema(
@@ -5,13 +6,15 @@ const userSchema = new Schema(
         name: {
             type: String,
             required: true,
-
+            trim: true,
         },
 
         email: {
             type: String,
             required: true,
             unique: true,
+            lowercase: true,
+            trim: true,
         },
 
         password: {
@@ -24,14 +27,49 @@ const userSchema = new Schema(
             enum: ["buyer", "seller", "admin", "superadmin"],
             default: "buyer",
         },
+
         isBlocked: {
             type: Boolean,
             default: false,
         },
+
+        // Email verification
+        isEmailVerified: {
+            type: Boolean,
+            default: true,
+        },
+
+        emailVerificationToken: {
+            type: String,
+            default: null,
+        },
+
+        emailVerificationExpires: {
+            type: Date,
+            default: null,
+        },
+
+        // Password reset
+        passwordResetToken: {
+            type: String,
+            default: null,
+        },
+
+        passwordResetExpires: {
+            type: Date,
+            default: null,
+        },
+        passwordChangedAt: {
+            type: Date,
+            default: null,
+        },
+        // Session and activity
         lastActivityAt: {
             type: Date,
             default: Date.now,
         },
+
+        // Payout information
         payoutDetails: {
             bankName: {
                 type: String,
@@ -57,10 +95,8 @@ const userSchema = new Schema(
                 type: Boolean,
                 default: false,
             },
-
         },
     },
-
     {
         timestamps: true,
     }

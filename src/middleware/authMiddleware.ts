@@ -10,6 +10,12 @@ interface AuthRequest extends Request {
     };
 }
 
+interface JwtPayload {
+    userId: string;
+    role: string;
+    iat: number;
+}
+
 const INACTIVITY_LIMIT = 30 * 60 * 1000;
 
 export const protect = async (
@@ -44,14 +50,17 @@ export const protect = async (
 
         if (
             typeof decoded === "string" ||
-            typeof decoded.userId !== "string"
+            typeof decoded.userId !== "string" ||
+            typeof decoded.iat !== "number"
         ) {
             return res.status(401).json({
                 message: "Invalid token payload",
             });
         }
 
-        const user = await User.findById(decoded.userId);
+        const payload = decoded as JwtPayload;
+
+        const user = await User.findById(payload.userId);
 
         if (!user) {
             return res.status(401).json({
@@ -65,9 +74,30 @@ export const protect = async (
             });
         }
 
+        // Reject tokens issued before the user's password was changed.
+        if (user.passwordChangedAt) {
+            const passwordChangedTimestamp = Math.floor(
+                new Date(user.passwordChangedAt).getTime() / 1000
+            );
+
+            if (payload.iat < passwordChangedTimestamp) {
+                return res.status(401).json({
+                    message: "Your password has changed. Please log in again.",
+                    code: "PASSWORD_CHANGED",
+                });
+            }
+        }
+
+        // Reject unverified accounts.
+        if (!user.isEmailVerified) {
+            return res.status(403).json({
+                message: "Please verify your email before accessing your account.",
+                code: "EMAIL_NOT_VERIFIED",
+            });
+        }
+
         const now = new Date();
 
-        // Handle existing accounts without an activity timestamp
         if (!user.lastActivityAt) {
             user.lastActivityAt = now;
             await user.save();
@@ -82,7 +112,6 @@ export const protect = async (
                 });
             }
 
-            // Update the user's last activity
             user.lastActivityAt = now;
             await user.save();
         }
