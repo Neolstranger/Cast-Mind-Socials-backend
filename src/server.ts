@@ -1,9 +1,8 @@
-
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import connectDB from "./config/db.js";
-
 import userRoutes from "./routes/userRoutes.js";
 import listingRoutes from "./routes/listingRoutes.js";
 import contactRoutes from "./routes/contactRoutes.js";
@@ -46,7 +45,6 @@ app.get("/", (req, res) => {
 const startServer = async () => {
     try {
         await connectDB();
-
         app.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
         });

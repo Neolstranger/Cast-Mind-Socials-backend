@@ -1,7 +1,7 @@
 import express from "express";
 import {registerUser,loginUser,verifyEmail,resendVerificationEmail,forgotPassword,resetPassword, } from "../controllers/userControllers.js";
 import { protect,authorizeRoles } from "../middleware/authMiddleware.js";
-import {createListing,getAllListings,getMyListings} from "../controllers/listingController.js";
+import {getMyListings} from "../controllers/listingController.js";
 import loginLimiter from "../middleware/loginLimiter.js";
 import registerLimiter from "../middleware/registerLimiter.js";
 import forgotPasswordLimiter from "../middleware/forgotPasswordLimiter.js";

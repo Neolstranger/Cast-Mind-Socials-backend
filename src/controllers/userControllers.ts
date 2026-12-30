@@ -7,6 +7,10 @@ import {
     sendVerificationEmail,
     sendPasswordResetEmail,
 } from "../utils/sendEmail.js";
+import {
+    recordFailedLogin,
+    clearFailedLoginAttempts,
+} from "../middleware/loginLimiter.js";
 
 const generateToken = () => {
     return randomBytes(32).toString("hex");
@@ -115,11 +119,15 @@ export const loginUser = async (req: any, res: any) => {
 
         const normalizedEmail = email.trim().toLowerCase();
 
+        const ip = req.ip ?? req.socket.remoteAddress ?? "unknown";
+
         const user = await User.findOne({
             email: normalizedEmail,
         });
 
         if (!user) {
+            await recordFailedLogin(ip, normalizedEmail);
+
             return res.status(401).json({
                 message: "Invalid email or password",
             });
@@ -137,6 +145,8 @@ export const loginUser = async (req: any, res: any) => {
         );
 
         if (!isPasswordCorrect) {
+            await recordFailedLogin(ip, normalizedEmail);
+
             return res.status(401).json({
                 message: "Invalid email or password",
             });
@@ -152,6 +162,8 @@ export const loginUser = async (req: any, res: any) => {
         if (!process.env.JWT_SECRET) {
             throw new Error("JWT_SECRET is not configured");
         }
+
+        await clearFailedLoginAttempts(ip, normalizedEmail);
 
         user.lastActivityAt = new Date();
         await user.save();
