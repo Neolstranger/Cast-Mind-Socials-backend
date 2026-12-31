@@ -24,7 +24,7 @@ router.post("/reset-password", resetPasswordLimiter, resetPassword);
 router.get(
     "/my-listings",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     getMyListings
 );
 router.get("/profile", protect, (req, res) => {
@@ -36,7 +36,7 @@ router.get("/profile", protect, (req, res) => {
 router.get(
     "/seller-dashboard",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     (req, res) => {
         res.json({
             message: "Welcome to the seller dashboard"

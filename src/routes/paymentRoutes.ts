@@ -113,28 +113,28 @@ router.get(
 router.get(
     "/payout-account",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     getSellerPayoutAccount
 );
 
 router.get(
     "/available-withdrawals",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     getAvailableWithdrawals
 );
 
 router.post(
     "/request-withdrawal",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     requestWithdrawal
 );
 
 router.get(
     "/my-withdrawals",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     getMyWithdrawals
 );
 export default router;

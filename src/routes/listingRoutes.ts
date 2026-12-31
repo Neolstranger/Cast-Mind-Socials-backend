@@ -8,19 +8,19 @@ const router = express.Router();
 router.delete(
     "/:id",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     deleteListing
 );
 router.put(
     "/:id",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     updateListing
 );
 router.get(
     "/my-listings",
     protect,
-    authorizeRoles("seller"),
+    authorizeRoles("seller", "admin", "superadmin"),
     getMyListings
 );
 router.get("/", getAllListings);
