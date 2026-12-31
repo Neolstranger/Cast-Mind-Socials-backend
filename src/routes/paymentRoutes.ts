@@ -27,6 +27,11 @@ import {
     verifyCustomerPayment,
     getSellerPayoutAccount
 } from "../controllers/paymentController.js";
+import {
+    getAvailableWithdrawals,
+    requestWithdrawal,
+    getMyWithdrawals,
+} from "../controllers/withdrawalController.js";
 
 
 const router = express.Router();
@@ -110,5 +115,26 @@ router.get(
     protect,
     authorizeRoles("seller"),
     getSellerPayoutAccount
+);
+
+router.get(
+    "/available-withdrawals",
+    protect,
+    authorizeRoles("seller"),
+    getAvailableWithdrawals
+);
+
+router.post(
+    "/request-withdrawal",
+    protect,
+    authorizeRoles("seller"),
+    requestWithdrawal
+);
+
+router.get(
+    "/my-withdrawals",
+    protect,
+    authorizeRoles("seller"),
+    getMyWithdrawals
 );
 export default router;
