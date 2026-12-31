@@ -1850,9 +1850,6 @@ export const getPaystackBanks = async (
 };
 
 
-/* =========================================================
-   13. RESOLVE BANK ACCOUNT
-========================================================= */
 
 export const resolveBankAccount = async (
     req: AuthRequest,
@@ -1914,9 +1911,6 @@ export const resolveBankAccount = async (
 };
 
 
-/* =========================================================
-   14. REGISTER SELLER PAYOUT ACCOUNT
-========================================================= */
 
 export const createSellerRecipient = async (
     req: AuthRequest,
@@ -2598,3 +2592,48 @@ export const reconcileSellerPayout = async (
         });
     }
 }
+export const getSellerPayoutAccount = async (
+    req: AuthRequest,
+    res: Response
+) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Please log in first",
+            });
+        }
+
+        const seller = await User.findById(req.user.userId);
+
+        if (!seller) {
+            return res.status(404).json({
+                message: "User account not found",
+            });
+        }
+
+        const payoutDetails = seller.get("payoutDetails");
+
+        if (!payoutDetails?.recipientCode) {
+            return res.status(200).json({
+                payoutDetails: null,
+            });
+        }
+
+        return res.status(200).json({
+            payoutDetails: {
+                bankName: payoutDetails.bankName,
+                accountName: payoutDetails.accountName,
+                accountNumberLast4:
+                    payoutDetails.accountNumberLast4,
+                isVerified: payoutDetails.isVerified,
+            },
+        });
+
+    } catch (error) {
+        console.error("GET SELLER PAYOUT ACCOUNT ERROR:", error);
+
+        return res.status(500).json({
+            message: "Unable to retrieve payout account",
+        });
+    }
+};

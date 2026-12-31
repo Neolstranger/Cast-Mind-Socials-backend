@@ -25,6 +25,7 @@ import {
     reconcileSellerPayout,
     getBuyerDelivery,
     verifyCustomerPayment,
+    getSellerPayoutAccount
 } from "../controllers/paymentController.js";
 
 
@@ -103,5 +104,11 @@ router.get(
     "/:orderId/delivery",
     protect,
     getBuyerDelivery
+);
+router.get(
+    "/payout-account",
+    protect,
+    authorizeRoles("seller"),
+    getSellerPayoutAccount
 );
 export default router;
